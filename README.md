@@ -32,6 +32,18 @@ cd backend
 python -m app.seed --reset
 ```
 
+### 座位配置匯入與 QR token（正式上線前）
+
+```bash
+cd backend
+python -m app.import_seats --export seats.csv   # 匯出目前座位配置，可用 Excel 編輯
+python -m app.import_seats seats.csv --dry-run # 預覽變更
+python -m app.import_seats seats.csv           # 匯入（任何一列錯誤就整批不寫入）
+python -m app.seed --regen-qr                  # 以 secrets 重新產生所有 QR token（舊 QR Code 失效）
+```
+
+CSV 格式與規則見 [docs/member-a/README.md](docs/member-a/README.md)，範例檔：[backend/samples/seats_law_example.csv](backend/samples/seats_law_example.csv)。
+
 也可以用館員帳號在「館員後台 → 重建示範資料」按鈕執行（僅示範模式）。
 
 ### 測試帳號
@@ -56,7 +68,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**49 項全部通過**，涵蓋驗收測試 T1～T10 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**70 項全部通過**，涵蓋驗收測試 T1～T10 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ---
 
@@ -86,7 +98,8 @@ backend/
     schema.sql       資料表、唯一索引、觸發器
     db.py            連線與交易（BEGIN IMMEDIATE）
     services.py      核心商業邏輯（入座、換座、暫離、回座、離座、檢舉、自動釋出、館員操作）
-    seed.py          Seed Script（五館座位、測試帳號、目前狀態、7 天歷史資料）
+    seed.py          Seed Script（五館座位、測試帳號、目前狀態、7 天歷史資料）、QR token 重新產生
+    import_seats.py  座位配置 CSV 匯入／匯出
     clock.py         後端時鐘（測試可模擬時間經過）
     security.py      密碼雜湊、權杖、學號遮蔽
     deps.py          登入驗證與管理員權限
@@ -102,6 +115,7 @@ frontend/
 docs/
   ARCHITECTURE.md    架構、資料庫設計、核心規則保護方式
   TEAM.md            三人分工細節、時程、Git 流程
+  member-a/          成員 A：座位匯入說明、學習指引、ER 圖／狀態圖／循序圖
   TESTING.md         測試文件
 ```
 
@@ -196,7 +210,7 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 ### 注意事項
 
 - SQLite 版本請使用**單一 worker**。即時更新的版本號存在資料庫，多程序也能運作，但寫入併發量大時建議改用 PostgreSQL（schema 中的部分唯一索引與觸發器在 PostgreSQL 都有對應語法，需改寫 `db.py` 與觸發器）。
-- 正式上線前必須：`DEMO_MODE=0`、串接政大 SSO、重新產生所有座位的 QR token（seed 使用固定亂數種子方便測試，正式環境應改用 `secrets` 產生）。
+- 正式上線前必須：`DEMO_MODE=0`、串接政大 SSO、執行 `python -m app.seed --regen-qr` 重新產生所有座位的 QR token（seed 使用固定亂數種子方便測試，token 可被預測）。
 
 ---
 
@@ -205,7 +219,7 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 | 項目 | 狀態 |
 |---|---|
 | 政大 SSO 串接 | **未實作**。已預留 `users.auth_provider` 欄位與 `/api/auth/sso/nccu` 端點（目前回傳 501）。 |
-| 各館實際平面圖 | 未取得，使用示範格狀排列。座位位置存在 `seat.pos_row/pos_col/zone`，可直接修改。 |
+| 各館實際平面圖 | 未取得，使用示範格狀排列。取得後可用 `python -m app.import_seats` 以 CSV 匯入。 |
 | 簡訊／Email 通知 | 未實作，原型階段只有站內通知與即時更新。 |
 | QR Code 圖片產生 | 館員後台可顯示 QR Code，使用 cdnjs 的 `qrcode-generator`，**需要網路**；離線時改顯示連結。 |
 | PostgreSQL | 未實作，目前使用 SQLite。 |

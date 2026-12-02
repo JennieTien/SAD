@@ -12,6 +12,7 @@
 import argparse
 import math
 import random
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from . import clock, config, db
@@ -254,10 +255,37 @@ def _log(conn, action, uid, sid, seat_id, at, actor="self", detail=None):
         (uid, uid if actor == "self" else actor, sid, seat_id, action, detail, _iso(at)))
 
 
+def regenerate_qr_tokens(path: str | None = None) -> int:
+    """正式上線前執行：以 secrets 重新產生所有座位的 QR token。
+
+    seed 為了方便測試使用固定亂數種子，token 可被預測；重新產生後舊的 QR Code 全部失效，
+    需要重新列印。整批在同一個交易內完成。
+    """
+    db.init_db(path)
+    conn = db.connect(path)
+    try:
+        with db.transaction(conn):
+            ids = [r[0] for r in conn.execute("SELECT seat_id FROM seat").fetchall()]
+            # 先換成暫時值，避免新 token 與尚未更新的舊 token 撞到 UNIQUE（機率極低，但保證正確）
+            for seat_id in ids:
+                conn.execute("UPDATE seat SET qr_token = ? WHERE seat_id = ?", (f"tmp-{seat_id}", seat_id))
+            for seat_id in ids:
+                conn.execute("UPDATE seat SET qr_token = ? WHERE seat_id = ?", (secrets.token_urlsafe(16), seat_id))
+        return len(ids)
+    finally:
+        conn.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description="建立示範資料")
     parser.add_argument("--reset", action="store_true", help="清空現有資料後重建")
+    parser.add_argument("--regen-qr", action="store_true",
+                        help="以 secrets 重新產生所有座位的 QR token（正式上線前執行；舊 QR Code 會失效）")
     args = parser.parse_args()
+    if args.regen_qr:
+        n = regenerate_qr_tokens()
+        print(f"已重新產生 {n} 個座位的 QR token，舊的 QR Code 已全部失效，請重新列印。")
+        return
     result = seed(reset=args.reset)
     if result.get("skipped"):
         print("資料庫已有資料，略過。若要重建請加上 --reset")

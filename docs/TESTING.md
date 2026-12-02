@@ -11,7 +11,7 @@ python -m pytest -v
 - 時間相關測試使用 `clock.advance(minutes=...)` 模擬時間經過，不需要真的等待。
 - 排程測試直接呼叫背景排程使用的 `sweep_once()`，**不經過任何 API 請求**，證明逾時釋出不依賴使用者開啟網頁。
 
-最近一次結果：**49 passed**。
+最近一次結果：**70 passed**（`test_acceptance.py` 49 項、`test_member_a.py` 21 項）。
 
 ## 驗收測試對照（企畫書第十五章）
 
@@ -56,6 +56,26 @@ python -m pytest -v
 | `test_profile_masks_student_no` | 學號部分遮蔽 |
 | `test_statistics` | 統計報表數值與結構 |
 | `test_dev_fast_forward` | 快轉工具僅限館員，快轉後可檢舉 |
+
+## 成員 A：座位匯入與 QR token（`test_member_a.py`）
+
+| 測試 | 內容 |
+|---|---|
+| `test_import_sample_csv_updates_layout_and_keeps_qr` | 匯入範例 CSV：位置與區域更新、QR token 不變、館別欄數更新、座位圖 API 立即反映、使用狀態不受影響 |
+| `test_import_new_seat_gets_random_token_and_is_usable` | 新座位取得隨機 token、座位總數 +1、可以入座；館別可用完整名稱 |
+| `test_import_swapping_positions` | 兩個座位互換位置不會撞到唯一限制 |
+| `test_export_then_import_is_noop` | 匯出再匯入，資料完全不變 |
+| `test_dry_run_writes_nothing` | 預覽模式不寫入 |
+| `test_deactivate_missing_seats` | 停用未列出的座位：座位圖不顯示、入座 404、QR 404；重新列入即恢復 |
+| `test_cannot_deactivate_seat_in_use` | 使用中的座位不能停用，整批不寫入 |
+| `test_invalid_csv_is_rejected_without_changes`（7 種） | 編號重複、位置重複、館別不存在、非整數、非正數、編號空白、空檔案 → 報錯（含行號）且資料庫完全不變 |
+| `test_missing_column` | 缺少欄位報錯 |
+| `test_error_in_one_library_rolls_back_other_library` | 寫入階段某館失敗，其他館已處理的變更也一併回滾 |
+| `test_position_conflict_with_unlisted_seat` | 與未列入 CSV 的座位位置衝突 → 整批回滾 |
+| `test_cli` | 指令列匯出、預覽、錯誤時回傳 exit code 1 |
+| `test_regen_qr_tokens` | 全部 token 更換且互不相同、不可預測格式、舊 token 404、新 token 可用 |
+| `test_regen_qr_twice_gives_different_tokens` | 每次產生都不同 |
+| `test_regen_qr_keeps_active_sessions` | 不影響使用中的座位 |
 
 ## 前端走查（無頭 Edge 瀏覽器）
 
