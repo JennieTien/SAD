@@ -1,0 +1,158 @@
+// 個人檔案：基本資訊、我的座位、操作紀錄、檢舉紀錄、違規紀錄、通知。
+import { get, post } from '../api.js';
+import {
+  esc, avatar, fmtDateTime, fmtDate, ACTION_LABELS, ACTION_TONE, reportBadge, END_REASON, emptyState, errorToast,
+} from '../ui.js';
+import { mySeatCard, bindMySeatCard } from '../components.js';
+
+const TABS = [
+  ['overview', '總覽'], ['seat', '我的座位'], ['history', '操作紀錄'], ['reports', '檢舉紀錄'],
+  ['violations', '違規紀錄'], ['notifications', '通知'],
+];
+
+export async function mount(el, { state, params, reloadMe }) {
+  const tab = TABS.some(([k]) => k === params[0]) ? params[0] : 'overview';
+  document.title = `${TABS.find(([k]) => k === tab)[1]}｜我的個人檔案`;
+  let historyFilter = 'all';
+
+  async function load() {
+    const me = state.me;
+    const u = me.user;
+    let body = '';
+    if (tab === 'overview') body = await overview(me);
+    if (tab === 'seat') body = mySeatCard(me);
+    if (tab === 'history') body = await historyTab();
+    if (tab === 'reports') body = await reportsTab();
+    if (tab === 'violations') body = await violationsTab();
+    if (tab === 'notifications') body = await notificationsTab();
+
+    el.innerHTML = `
+      <section class="profile-head card">
+        ${avatar(u.name, 'avatar-lg')}
+        <div>
+          <h1>${esc(u.name)}</h1>
+          <p class="muted">${u.role === 'admin' ? '圖書館管理員' : '學生'}・學號 ${esc(u.student_no_masked)}</p>
+        </div>
+        <div class="profile-violation ${u.violation_count ? 'has' : ''}">
+          <span class="num">${u.violation_count}</span><small>累積違規</small>
+        </div>
+      </section>
+      <nav class="tabs" aria-label="個人檔案分頁">
+        ${TABS.map(([k, label]) => `<a class="tab${k === tab ? ' active' : ''}" href="#/profile${k === 'overview' ? '' : '/' + k}" ${k === tab ? 'aria-current="page"' : ''}>${label}${k === 'notifications' && me.unread_notifications ? ` <span class="count">${me.unread_notifications}</span>` : ''}</a>`).join('')}
+      </nav>
+      <section class="tab-body">${body}</section>`;
+    bindMySeatCard(el, me);
+    bind();
+  }
+
+  async function overview(me) {
+    const u = me.user;
+    return `
+      <div class="grid-2">
+        <div class="card">
+          <h2 class="card-title">基本資料</h2>
+          <dl class="kv">
+            <div><dt>姓名</dt><dd>${esc(u.name)}</dd></div>
+            <div><dt>學號</dt><dd>${esc(u.student_no_masked)}</dd></div>
+            <div><dt>身分</dt><dd>${u.role === 'admin' ? '圖書館管理員' : '學生'}</dd></div>
+            <div><dt>登入方式</dt><dd>${u.auth_provider === 'nccu_sso' ? '政大 SSO' : '模擬登入（原型）'}</dd></div>
+            <div><dt>註冊時間</dt><dd>${fmtDate(u.created_at)}</dd></div>
+            <div><dt>累積違規</dt><dd>${u.violation_count} 次 <a class="small" href="#/profile/violations">查看</a></dd></div>
+          </dl>
+        </div>
+        ${mySeatCard(me)}
+      </div>`;
+  }
+
+  async function historyTab() {
+    const { items } = await get('/me/history');
+    const types = [...new Set(items.map((i) => i.action))];
+    const shown = historyFilter === 'all' ? items : items.filter((i) => i.action === historyFilter);
+    return `
+      <div class="card">
+        <div class="section-head">
+          <h2 class="card-title">操作紀錄</h2>
+          <label class="inline-field">類型
+            <select id="historyFilter">
+              <option value="all">全部</option>
+              ${types.map((t) => `<option value="${t}" ${t === historyFilter ? 'selected' : ''}>${esc(ACTION_LABELS[t] || t)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        ${shown.length ? `<ol class="timeline">
+          ${shown.map((h) => `
+            <li class="tl-item">
+              <span class="tl-dot tone-${ACTION_TONE[h.action] || 'neutral'}" aria-hidden="true"></span>
+              <div class="tl-body">
+                <div class="tl-top"><strong>${esc(ACTION_LABELS[h.action] || h.action)}</strong><time>${fmtDateTime(h.created_at)}</time></div>
+                <div class="muted small">${h.library_name ? `${esc(h.library_name)} ${esc(h.seat_no)} 號座位` : ''}
+                  ${h.actor_role === 'admin' && h.action.startsWith('admin') ? `・執行者：${esc(h.actor_name)}` : ''}
+                  ${h.action === 'auto_release' || h.action === 'flagged' || h.action === 'away_overdue' ? '・系統' : ''}</div>
+                ${h.detail ? `<div class="small">${esc(h.detail)}</div>` : ''}
+              </div>
+            </li>`).join('')}
+        </ol>` : emptyState('目前沒有操作紀錄')}
+      </div>`;
+  }
+
+  async function reportsTab() {
+    const { items, report_threshold } = await get('/me/reports');
+    return `
+      <div class="card">
+        <h2 class="card-title">我的檢舉紀錄</h2>
+        ${items.length ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>狀態</th><th>雙人門檻</th></tr></thead>
+          <tbody>${items.map((r) => `<tr>
+            <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.library_name)}</td><td>${esc(r.seat_no)} 號</td>
+            <td>${reportBadge(r.status)}${r.review_note ? `<div class="small muted">館員備註：${esc(r.review_note)}</div>` : ''}</td>
+            <td>${r.threshold_reached ? '<span class="pill tone-serious">已達 ' + report_threshold + ' 人</span>' : '<span class="pill tone-neutral">未達</span>'}</td>
+          </tr>`).join('')}</tbody></table></div>` : emptyState('你還沒有提出任何檢舉')}
+      </div>`;
+  }
+
+  async function violationsTab() {
+    const { items, violation_count } = await get('/me/violations');
+    return `
+      <div class="card">
+        <div class="section-head"><h2 class="card-title">違規紀錄</h2>
+          <span class="pill tone-${violation_count ? 'critical' : 'good'}">累積 ${violation_count} 次</span></div>
+        <p class="muted small">違規次數由系統依據資料自動計算；館員撤銷誤檢舉時會一併撤銷對應的違規。</p>
+        ${items.length ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>違規時間</th><th>座位</th><th>原因</th><th>狀態</th></tr></thead>
+          <tbody>${items.map((v) => `<tr class="${v.revoked_at ? 'row-muted' : ''}">
+            <td>${fmtDateTime(v.created_at)}</td>
+            <td>${esc(v.library_name)} ${esc(v.seat_no)} 號<div class="small muted">${END_REASON[v.end_reason] || ''}</div></td>
+            <td>${esc(v.reason)}</td>
+            <td>${v.revoked_at ? `<span class="pill tone-neutral">已撤銷</span><div class="small muted">${fmtDateTime(v.revoked_at)}</div>` : '<span class="pill tone-critical">有效</span>'}</td>
+          </tr>`).join('')}</tbody></table></div>` : emptyState('沒有違規紀錄，請繼續保持！', '✓')}
+      </div>`;
+  }
+
+  async function notificationsTab() {
+    const { items, unread } = await get('/me/notifications');
+    return `
+      <div class="card">
+        <div class="section-head"><h2 class="card-title">通知</h2>
+          ${unread ? '<button class="btn btn-sm btn-ghost" id="readAll">全部標為已讀</button>' : ''}</div>
+        ${items.length ? `<ul class="notif-list">${items.map((n) => `
+          <li class="notif ${n.read_at ? '' : 'unread'} notif-${esc(n.type)}">
+            <div class="notif-top"><strong>${esc(n.title)}</strong><time>${fmtDateTime(n.created_at)}</time></div>
+            <p>${esc(n.body)}</p>
+            ${n.read_at ? '' : `<button class="btn btn-sm btn-ghost" data-read="${n.notification_id}">標為已讀</button>`}
+          </li>`).join('')}</ul>` : emptyState('目前沒有通知')}
+      </div>`;
+  }
+
+  function bind() {
+    el.querySelector('#historyFilter')?.addEventListener('change', (e) => { historyFilter = e.target.value; load(); });
+    el.querySelector('#readAll')?.addEventListener('click', async () => {
+      try { await post('/me/notifications/read-all'); await reloadMe(); await load(); } catch (e) { errorToast(e); }
+    });
+    el.querySelectorAll('[data-read]').forEach((b) => b.addEventListener('click', async () => {
+      try { await post(`/me/notifications/${b.dataset.read}/read`); await reloadMe(); await load(); } catch (e) { errorToast(e); }
+    }));
+  }
+
+  await load();
+  return { refresh: load };
+}

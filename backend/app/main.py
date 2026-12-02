@@ -1,0 +1,103 @@
+"""FastAPI 進入點。
+
+啟動：cd backend && python -m uvicorn app.main:app --reload
+前端（frontend/）由同一個服務提供，開啟 http://127.0.0.1:8000 即可。
+"""
+import asyncio
+import contextlib
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, db, seed, services
+from .errors import ApiError
+from .routers import admin, auth, dev, events, libraries, me, reports, sessions
+
+logger = logging.getLogger("seats")
+
+
+def sweep_once() -> dict:
+    conn = db.connect()
+    try:
+        return services.run_sweep(conn)
+    finally:
+        conn.close()
+
+
+async def scheduler_loop():
+    """後端排程：不依賴任何使用者開啟網頁，定期處理暫離超時與待回座逾時。"""
+    while True:
+        try:
+            result = await run_in_threadpool(sweep_once)
+            if result["auto_released"] or result["overdue_marked"]:
+                logger.info("sweep: %s", result)
+        except Exception:  # noqa: BLE001 - 排程不可因單次錯誤停止
+            logger.exception("sweep failed")
+        await asyncio.sleep(config.SWEEP_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init_db()
+    if config.AUTO_SEED:
+        conn = db.connect()
+        try:
+            empty = db.is_empty(conn)
+        finally:
+            conn.close()
+        if empty:
+            logger.warning("資料庫為空，自動建立示範資料：%s", seed.seed())
+    task = asyncio.create_task(scheduler_loop()) if config.ENABLE_SCHEDULER else None
+    yield
+    if task:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="政大圖書館座位共享與反佔位系統 API", version="1.0.0", lifespan=lifespan)
+
+
+@app.exception_handler(ApiError)
+async def api_error_handler(request: Request, exc: ApiError):
+    return JSONResponse(status_code=exc.status, content=exc.to_dict())
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    details = [{"loc": list(e.get("loc", [])), "msg": str(e.get("msg"))} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"error": {
+        "code": "VALIDATION_ERROR", "message": "輸入資料格式錯誤", "details": details}})
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    else:
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+for r in (auth.router, libraries.router, sessions.router, reports.router, me.router, admin.router,
+          events.router, dev.router):
+    app.include_router(r)
+
+
+@app.get("/api/health", tags=["system"])
+def health():
+    return {"ok": True, "demo_mode": config.DEMO_MODE}
+
+
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+def api_not_found(path: str):
+    raise ApiError(404, "NOT_FOUND", "找不到此 API")
+
+
+app.mount("/", StaticFiles(directory=config.FRONTEND_DIR, html=True), name="frontend")

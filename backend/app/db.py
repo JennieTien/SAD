@@ -1,0 +1,66 @@
+"""SQLite 連線與交易管理。
+
+- 每個請求使用獨立連線（autocommit 模式，交易以 BEGIN IMMEDIATE 明確開啟）。
+- BEGIN IMMEDIATE 會在交易開始時就取得寫入鎖，所有「讀取→檢查→寫入」
+  都在同一把鎖內完成，避免同時搶位時的競爭條件。
+- 即使後端檢查被繞過，部分唯一索引與觸發器仍會在資料庫層擋下違規寫入。
+"""
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import config
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+def connect(path: str | None = None) -> sqlite3.Connection:
+    db_path = path or config.DB_PATH
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=15, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
+def init_db(path: str | None = None) -> None:
+    conn = connect(path)
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    finally:
+        conn.close()
+
+
+def is_empty(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT COUNT(*) FROM library").fetchone()[0] == 0
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection):
+    """寫入交易。成功時遞增 state_version，讓所有使用者即時收到更新。"""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        before = conn.total_changes
+        yield conn
+        if conn.total_changes != before:
+            conn.execute("UPDATE app_meta SET value = value + 1 WHERE key = 'state_version'")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def state_version(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM app_meta WHERE key = 'state_version'").fetchone()
+    return row[0] if row else 0
+
+
+def get_db():
+    """FastAPI dependency：每個請求一條連線，結束後關閉。"""
+    conn = connect()
+    try:
+        yield conn
+    finally:
+        conn.close()

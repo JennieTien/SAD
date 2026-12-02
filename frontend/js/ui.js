@@ -1,0 +1,220 @@
+// 共用 UI 工具：跳脫、時間格式、倒數計時、Toast、Modal、確認視窗。
+
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const pad = (n) => String(n).padStart(2, '0');
+
+export function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+export function fmtMinutes(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const m = Math.floor(sec / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分` : `${m} 分`;
+}
+
+const TZ = 'Asia/Taipei';
+export function fmtDateTime(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('zh-TW', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false });
+}
+export function fmtTime(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleTimeString('zh-TW', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+}
+export function fmtDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('zh-TW', { timeZone: TZ, year: 'numeric', month: 'long', day: 'numeric' });
+}
+export function todayLong() {
+  return new Date().toLocaleDateString('zh-TW', { timeZone: TZ, year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+}
+
+export const STATUS = {
+  available: { label: '空位', cls: 'available', desc: '可以入座' },
+  occupied: { label: '使用中', cls: 'occupied', desc: '有同學正在使用' },
+  away: { label: '暫離中', cls: 'away', desc: '使用者暫時離開' },
+  flagged: { label: '待回座', cls: 'flagged', desc: '已達檢舉門檻，等待使用者回座' },
+};
+
+export function statusBadge(status, extra = '') {
+  const s = STATUS[status] || { label: status, cls: '' };
+  return `<span class="badge st-${s.cls}">${esc(s.label)}${extra}</span>`;
+}
+
+export const ACTION_LABELS = {
+  sit: '入座', away: '暫離', return: '返回座位', leave: '主動離座', switch: '換座（釋出原座位）',
+  auto_release: '系統自動釋出', admin_release: '館員釋出座位', away_overdue: '暫離超過 30 分鐘',
+  flagged: '被檢舉達門檻（待回座）', report_filed: '提出檢舉',
+  admin_revoke_report: '館員撤銷檢舉', admin_confirm_report: '館員確認檢舉',
+  admin_demo_fast_forward: '示範工具：時間快轉',
+};
+export const ACTION_TONE = {
+  sit: 'good', return: 'good', away: 'warn', away_overdue: 'warn', flagged: 'serious', leave: 'neutral',
+  switch: 'neutral', auto_release: 'critical', admin_release: 'serious', report_filed: 'info',
+  admin_revoke_report: 'info', admin_confirm_report: 'info', admin_demo_fast_forward: 'neutral',
+};
+
+export const REPORT_STATUS = {
+  pending: { label: '已提出（未達門檻）', tone: 'info' },
+  escalated: { label: '已達門檻・待回座', tone: 'serious' },
+  cleared: { label: '使用者已回座・解除', tone: 'good' },
+  upheld: { label: '成立・座位已釋出', tone: 'critical' },
+  revoked: { label: '館員已撤銷', tone: 'neutral' },
+  closed: { label: '使用者已離座・結束', tone: 'neutral' },
+};
+export function reportBadge(status) {
+  const s = REPORT_STATUS[status] || { label: status, tone: 'neutral' };
+  return `<span class="pill tone-${s.tone}">${esc(s.label)}</span>`;
+}
+
+export const END_REASON = {
+  leave: '主動離座', switch: '換座', auto_release: '系統自動釋出', admin_release: '館員釋出',
+};
+
+// ---------------------------------------------------------------- 倒數計時
+// 剩餘秒數由後端計算；前端只負責在兩次同步之間每秒遞減顯示。
+export function countdown(seconds, { refresh = false, cls = '' } = {}) {
+  const end = Date.now() + Math.max(0, seconds) * 1000;
+  return `<span class="countdown ${cls}" data-cd-end="${end}"${refresh ? ' data-cd-refresh="1"' : ''}>${fmtClock(seconds)}</span>`;
+}
+export function elapsed(seconds, { cls = '' } = {}) {
+  const start = Date.now() - Math.max(0, seconds) * 1000;
+  return `<span class="countdown ${cls}" data-cd-start="${start}">${fmtClock(seconds)}</span>`;
+}
+
+let tickerStarted = false;
+export function startTicker() {
+  if (tickerStarted) return;
+  tickerStarted = true;
+  setInterval(() => {
+    const now = Date.now();
+    let zero = false;
+    document.querySelectorAll('[data-cd-end]').forEach((el) => {
+      const left = (Number(el.dataset.cdEnd) - now) / 1000;
+      el.textContent = fmtClock(Math.ceil(left));
+      if (left <= 0) {
+        el.classList.add('done');
+        if (el.dataset.cdRefresh === '1') { el.dataset.cdRefresh = 'fired'; zero = true; }
+      }
+    });
+    document.querySelectorAll('[data-cd-start]').forEach((el) => {
+      el.textContent = fmtClock((now - Number(el.dataset.cdStart)) / 1000);
+    });
+    // 倒數歸零時向後端重新同步（真正的狀態轉換由後端決定）
+    if (zero) setTimeout(() => window.dispatchEvent(new CustomEvent('app:refresh')), 1200);
+  }, 1000);
+}
+
+// ---------------------------------------------------------------- Toast
+export function toast(message, type = 'info', ms = 3800) {
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  el.innerHTML = `<span class="toast-icon" aria-hidden="true">${{ success: '✓', error: '!', warn: '!', info: 'i' }[type] || 'i'}</span><span>${esc(message)}</span>`;
+  box.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, ms);
+}
+
+export function errorToast(e) {
+  toast(e?.message || '發生錯誤', 'error', 5000);
+}
+
+// ---------------------------------------------------------------- Modal
+let modalStack = [];
+
+export function openModal({ title, body = '', footer = '', wide = false, onClose } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.innerHTML = `
+    <div class="modal ${wide ? 'modal-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title-${modalStack.length}">
+      <div class="modal-head">
+        <h2 id="modal-title-${modalStack.length}" class="modal-title">${esc(title)}</h2>
+        <button type="button" class="icon-btn" data-close aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">${body}</div>
+      <div class="modal-foot">${footer}</div>
+    </div>`;
+  document.body.appendChild(wrap);
+  document.body.classList.add('modal-open');
+  const prevFocus = document.activeElement;
+  const api = {
+    el: wrap,
+    body: wrap.querySelector('.modal-body'),
+    foot: wrap.querySelector('.modal-foot'),
+    setTitle(t) { wrap.querySelector('.modal-title').textContent = t; },
+    setBody(html) { api.body.innerHTML = html; },
+    setFooter(html) { api.foot.innerHTML = html; },
+    close() {
+      if (!wrap.isConnected) return;
+      wrap.remove();
+      modalStack = modalStack.filter((m) => m !== api);
+      if (!modalStack.length) document.body.classList.remove('modal-open');
+      document.removeEventListener('keydown', onKey);
+      prevFocus?.focus?.();
+      onClose?.();
+    },
+  };
+  const onKey = (e) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === api) api.close(); };
+  document.addEventListener('keydown', onKey);
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap || e.target.closest('[data-close]')) api.close();
+  });
+  modalStack.push(api);
+  requestAnimationFrame(() => {
+    wrap.classList.add('show');
+    (wrap.querySelector('[data-autofocus]') || wrap.querySelector('.modal-foot .btn-primary, .modal-foot .btn-danger') || wrap.querySelector('[data-close]'))?.focus();
+  });
+  return api;
+}
+
+export function closeAllModals() { [...modalStack].forEach((m) => m.close()); }
+
+export function confirmDialog({ title = '請確認', message = '', confirmLabel = '確認', cancelLabel = '取消', danger = false, extraHtml = '' } = {}) {
+  return new Promise((resolve) => {
+    let decided = false;
+    const m = openModal({
+      title,
+      body: `<p class="confirm-msg">${esc(message)}</p>${extraHtml}`,
+      footer: `<button type="button" class="btn btn-ghost" data-close>${esc(cancelLabel)}</button>
+               <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${esc(confirmLabel)}</button>`,
+      onClose: () => { if (!decided) resolve(null); },
+    });
+    m.foot.querySelector('[data-ok]').addEventListener('click', () => {
+      decided = true;
+      const values = {};
+      m.body.querySelectorAll('[name]').forEach((el) => { values[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
+      m.close();
+      resolve(values);
+    });
+  });
+}
+
+// 按鈕執行中狀態，避免重複送出
+export async function withBusy(btn, fn) {
+  if (!btn) return fn();
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  try { return await fn(); } finally {
+    delete btn.dataset.busy;
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+  }
+}
+
+export function emptyState(text, icon = '○') {
+  return `<div class="empty"><div class="empty-icon" aria-hidden="true">${icon}</div><p>${esc(text)}</p></div>`;
+}
+
+export function avatar(name, size = '') {
+  const ch = (name || '?').replace(/^測試學生\s*/, '').trim().slice(-1) || '?';
+  return `<span class="avatar ${size}" aria-hidden="true">${esc(ch)}</span>`;
+}

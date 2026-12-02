@@ -1,0 +1,472 @@
+"""驗收測試 T1–T10（對應企畫書第十五章）以及其他核心規則測試。"""
+import sqlite3
+import threading
+
+import pytest
+
+from app import clock, config
+from app.main import sweep_once
+
+
+# ---------------------------------------------------------------- helpers
+
+def sit(client, h, seat_id, confirm=False):
+    return client.post("/api/sessions", json={"seat_id": seat_id, "confirm_switch": confirm}, headers=h)
+
+
+def me(client, h):
+    res = client.get("/api/me", headers=h)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def active_sessions(conn, user_student_no):
+    return conn.execute(
+        "SELECT ss.* FROM seat_session ss JOIN users u ON u.user_id = ss.user_id "
+        "WHERE u.student_no = ? AND ss.status <> 'ended'", (user_student_no,)).fetchall()
+
+
+def overdue_away_session(client, users, free_seat, who="A", minutes=31):
+    """讓某位學生入座→暫離→時間經過 minutes 分鐘，回傳 session_id。"""
+    res = sit(client, users[who], free_seat())
+    assert res.status_code == 201, res.text
+    sid = res.json()["session_id"]
+    assert client.post(f"/api/sessions/{sid}/away", headers=users[who]).status_code == 200
+    clock.advance(minutes=minutes)
+    return sid
+
+
+def report(client, h, sid):
+    return client.post("/api/reports", json={"session_id": sid}, headers=h)
+
+
+def flagged_session(client, users, free_seat):
+    sid = overdue_away_session(client, users, free_seat)
+    assert report(client, users["B"], sid).status_code == 201
+    res = report(client, users["C"], sid)
+    assert res.status_code == 201 and res.json()["flagged"] is True
+    return sid
+
+
+# ---------------------------------------------------------------- T1 一人一席
+
+def test_T1_one_user_one_seat(client, users, conn, seat_of):
+    zz5, dx3 = seat_of("zhongzheng", 5), seat_of("daxian", 3)
+    res = sit(client, users["A"], zz5)
+    assert res.status_code == 201
+
+    res = sit(client, users["A"], dx3)
+    assert res.status_code == 409
+    err = res.json()["error"]
+    assert err["code"] == "SWITCH_REQUIRED"
+    assert "中正圖書館 5 號座位" in err["message"] and "達賢圖書館 3 號座位" in err["message"]
+    assert err["current_seat"]["seat_id"] == zz5
+    assert len(active_sessions(conn, "113000001")) == 1   # 未確認前不變
+
+    res = sit(client, users["A"], dx3, confirm=True)
+    assert res.status_code == 201
+    assert res.json()["switched_from"] == {"library_name": "中正圖書館", "seat_no": "5"}
+
+    rows = active_sessions(conn, "113000001")
+    assert len(rows) == 1 and rows[0]["seat_id"] == dx3
+    zz_lib = conn.execute("SELECT library_id FROM seat WHERE seat_id = ?", (zz5,)).fetchone()[0]
+    seats = client.get(f"/api/libraries/{zz_lib}/seats", headers=users["A"]).json()["seats"]
+    assert next(s for s in seats if s["seat_id"] == zz5)["status"] == "available"
+    assert me(client, users["A"])["current_seat"]["seat_id"] == dx3
+
+
+def test_T1b_switch_rolls_back_when_target_taken(client, users, conn, seat_of, free_seat):
+    a_seat, target = free_seat(), free_seat("daxian")
+    assert sit(client, users["A"], a_seat).status_code == 201
+    assert sit(client, users["B"], target).status_code == 201
+    res = sit(client, users["A"], target, confirm=True)
+    assert res.status_code == 409 and res.json()["error"]["code"] == "SEAT_TAKEN"
+    rows = active_sessions(conn, "113000001")
+    assert len(rows) == 1 and rows[0]["seat_id"] == a_seat   # 原座位保留
+
+
+def test_T1c_database_enforces_one_active_session(conn, free_seat):
+    uid = conn.execute("SELECT user_id FROM users WHERE student_no = '113000001'").fetchone()[0]
+    now = clock.iso(clock.now())
+    conn.execute("INSERT INTO seat_session(user_id, seat_id, status, started_at) VALUES (?, ?, 'occupied', ?)",
+                 (uid, free_seat(), now))
+    with pytest.raises(sqlite3.IntegrityError):   # 同一使用者第二筆有效 session
+        conn.execute("INSERT INTO seat_session(user_id, seat_id, status, started_at) VALUES (?, ?, 'occupied', ?)",
+                     (uid, free_seat(), now))
+
+
+# ---------------------------------------------------------------- T2 禁止自我檢舉
+
+def test_T2_self_report_forbidden(client, users, conn, free_seat):
+    sid = overdue_away_session(client, users, free_seat, "A")
+    res = report(client, users["A"], sid)
+    assert res.status_code == 403 and res.json()["error"]["code"] == "SELF_REPORT"
+    assert conn.execute("SELECT COUNT(*) FROM report WHERE session_id = ?", (sid,)).fetchone()[0] == 0
+    assert me(client, users["A"])["current_seat"]["report_count"] == 0
+    # 前端也不應顯示自己座位的檢舉按鈕
+    assert me(client, users["A"])["current_seat"]["can_report"] is False
+
+
+def test_T2b_database_trigger_blocks_self_report(conn, client, users, free_seat):
+    sid = overdue_away_session(client, users, free_seat, "A")
+    uid = conn.execute("SELECT user_id FROM seat_session WHERE session_id = ?", (sid,)).fetchone()[0]
+    with pytest.raises(sqlite3.IntegrityError, match="SELF_REPORT"):
+        conn.execute("INSERT INTO report(session_id, reporter_id, created_at) VALUES (?, ?, ?)",
+                     (sid, uid, clock.iso(clock.now())))
+
+
+# ---------------------------------------------------------------- T3 暫離未超時
+
+def test_T3_not_overdue(client, users, conn, free_seat):
+    sid = overdue_away_session(client, users, free_seat, "A", minutes=20)
+    res = report(client, users["B"], sid)
+    assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_OVERDUE"
+    assert 590 <= res.json()["error"]["remaining_seconds"] <= 600
+    assert conn.execute("SELECT COUNT(*) FROM report WHERE session_id = ?", (sid,)).fetchone()[0] == 0
+
+
+def test_T3b_cannot_report_occupied_seat(client, users, free_seat):
+    sid = sit(client, users["A"], free_seat()).json()["session_id"]
+    res = report(client, users["B"], sid)
+    assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_AWAY"
+
+
+# ---------------------------------------------------------------- T4 重複檢舉
+
+def test_T4_duplicate_report(client, users, conn, free_seat):
+    sid = overdue_away_session(client, users, free_seat, "A")
+    first = report(client, users["B"], sid)
+    assert first.status_code == 201 and first.json()["report_count"] == 1 and first.json()["flagged"] is False
+    again = report(client, users["B"], sid)
+    assert again.status_code == 409 and again.json()["error"]["code"] == "DUPLICATE_REPORT"
+    row = conn.execute("SELECT status FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
+    assert row["status"] == "away"
+    assert conn.execute("SELECT COUNT(*) FROM report WHERE session_id = ?", (sid,)).fetchone()[0] == 1
+
+
+# ---------------------------------------------------------------- T5 雙人檢舉
+
+def test_T5_two_reports_flag_seat(client, users, conn, free_seat):
+    sid = overdue_away_session(client, users, free_seat, "A")
+    r1 = report(client, users["B"], sid).json()
+    assert r1["report_count"] == 1 and not r1["flagged"]
+    r2 = report(client, users["C"], sid).json()
+    assert r2["report_count"] == 2 and r2["flagged"] is True and r2["deadline"]
+
+    cur = me(client, users["A"])["current_seat"]
+    assert cur["status"] == "flagged"
+    assert cur["deadline_remaining_seconds"] == config.RETURN_DEADLINE_MINUTES * 60
+    notes = client.get("/api/me/notifications", headers=users["A"]).json()["items"]
+    flagged = [n for n in notes if n["type"] == "flagged"]
+    assert flagged and "2 位同學檢舉" in flagged[0]["body"] and "15 分鐘內返回座位" in flagged[0]["body"]
+    # 第三人不能再檢舉已進入待回座的座位
+    third = report(client, users["admin"], sid)
+    assert third.status_code == 403   # 館員不可檢舉
+    assert all(r["threshold_reached"] for r in client.get("/api/me/reports", headers=users["B"]).json()["items"])
+
+
+def test_T5b_report_on_flagged_is_rejected(client, users, conn, free_seat):
+    sid = flagged_session(client, users, free_seat)
+    # 自我檢舉的判斷優先於其他狀態；已檢舉者再檢舉為重複檢舉
+    assert report(client, users["A"], sid).json()["error"]["code"] == "SELF_REPORT"
+    assert report(client, users["B"], sid).json()["error"]["code"] == "DUPLICATE_REPORT"
+
+
+# ---------------------------------------------------------------- T6 期限內返回
+
+def test_T6_return_within_deadline(client, users, conn, free_seat):
+    sid = flagged_session(client, users, free_seat)
+    clock.advance(minutes=10)
+    sweep_once()
+    res = client.post(f"/api/sessions/{sid}/return", headers=users["A"])
+    assert res.status_code == 200 and res.json()["was_flagged"] is True
+    data = me(client, users["A"])
+    assert data["current_seat"]["status"] == "occupied"
+    assert data["current_seat"]["report_count"] == 0
+    assert data["user"]["violation_count"] == 0
+    statuses = {r[0] for r in conn.execute("SELECT status FROM report WHERE session_id = ?", (sid,))}
+    assert statuses == {"cleared"}   # 保留歷史，只改狀態
+
+
+# ---------------------------------------------------------------- T7 逾時未返回
+
+def test_T7_auto_release_by_scheduler(client, users, conn, free_seat):
+    sid = flagged_session(client, users, free_seat)
+    clock.advance(minutes=config.RETURN_DEADLINE_MINUTES + 1)
+    result = sweep_once()     # 後端排程，不需要任何使用者開啟網頁
+    assert result["auto_released"] == 1
+
+    row = conn.execute("SELECT status, end_reason FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
+    assert row["status"] == "ended" and row["end_reason"] == "auto_release"
+    data = me(client, users["A"])
+    assert data["current_seat"] is None
+    assert data["user"]["violation_count"] == 1
+    v = client.get("/api/me/violations", headers=users["A"]).json()
+    assert v["violation_count"] == 1 and len(v["items"]) == 1
+    hist = client.get("/api/me/history", headers=users["A"]).json()["items"]
+    assert hist[0]["action"] == "auto_release"
+    res = client.post(f"/api/sessions/{sid}/return", headers=users["A"])
+    assert res.status_code == 409 and res.json()["error"]["code"] == "DEADLINE_PASSED"
+    assert me(client, users["A"])["user"]["violation_count"] == 1   # 不會重複計算
+
+
+def test_T7b_late_return_is_rejected_even_before_scheduler_runs(client, users, free_seat):
+    sid = flagged_session(client, users, free_seat)
+    clock.advance(minutes=config.RETURN_DEADLINE_MINUTES, seconds=1)
+    res = client.post(f"/api/sessions/{sid}/return", headers=users["A"])
+    assert res.status_code == 409 and res.json()["error"]["code"] == "DEADLINE_PASSED"
+    assert me(client, users["A"])["user"]["violation_count"] == 1
+
+
+# ---------------------------------------------------------------- T8 同時入座
+
+def test_T8_concurrent_sit_only_one_wins(client, users, conn, free_seat):
+    for _ in range(5):
+        seat = free_seat("law")
+        barrier = threading.Barrier(2)
+        results = {}
+
+        def go(who):
+            barrier.wait()
+            results[who] = sit(client, users[who], seat)
+
+        threads = [threading.Thread(target=go, args=(w,)) for w in ("B", "C")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        codes = sorted(r.status_code for r in results.values())
+        assert codes == [201, 409], {k: v.text for k, v in results.items()}
+        loser = next(r for r in results.values() if r.status_code == 409)
+        assert loser.json()["error"]["code"] == "SEAT_TAKEN"
+        assert conn.execute("SELECT COUNT(*) FROM seat_session WHERE seat_id = ? AND status <> 'ended'",
+                            (seat,)).fetchone()[0] == 1
+        # 清除，讓下一輪兩人都沒有座位
+        for h in (users["B"], users["C"]):
+            cur = me(client, h)["current_seat"]
+            if cur:
+                client.post(f"/api/sessions/{cur['session_id']}/leave", headers=h)
+
+
+def test_T8b_database_blocks_double_booking(conn, free_seat):
+    seat = free_seat()
+    uids = [r[0] for r in conn.execute(
+        "SELECT user_id FROM users WHERE student_no IN ('113000001', '113000002')")]
+    now = clock.iso(clock.now())
+    conn.execute("INSERT INTO seat_session(user_id, seat_id, status, started_at) VALUES (?, ?, 'occupied', ?)",
+                 (uids[0], seat, now))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO seat_session(user_id, seat_id, status, started_at) VALUES (?, ?, 'occupied', ?)",
+                     (uids[1], seat, now))
+
+
+# ---------------------------------------------------------------- T9 管理員撤銷檢舉
+
+def test_T9_admin_revokes_flagged_report(client, users, conn, free_seat):
+    sid = flagged_session(client, users, free_seat)
+    rid = conn.execute("SELECT report_id FROM report r JOIN users u ON u.user_id = r.reporter_id "
+                       "WHERE r.session_id = ? AND u.student_no = '113000002'", (sid,)).fetchone()[0]
+    res = client.post(f"/api/admin/reports/{rid}/review", json={"action": "revoke", "note": "誤判"},
+                      headers=users["admin"])
+    assert res.status_code == 200 and res.json()["unflagged"] is True
+
+    cur = me(client, users["A"])["current_seat"]
+    assert cur["status"] == "away" and cur["deadline"] is None and cur["report_count"] == 1
+    # 超過原本的回座期限也不會被釋出、不記違規
+    clock.advance(minutes=30)
+    sweep_once()
+    data = me(client, users["A"])
+    assert data["current_seat"]["status"] == "away"
+    assert data["user"]["violation_count"] == 0
+    row = conn.execute("SELECT status, reviewed_by, review_note FROM report WHERE report_id = ?", (rid,)).fetchone()
+    assert row["status"] == "revoked" and row["reviewed_by"] and row["review_note"] == "誤判"   # 紀錄保留
+    logs = client.get("/api/admin/logs", headers=users["admin"]).json()["items"]
+    assert logs[0]["action"] == "admin_revoke_report"
+
+
+def test_T9b_revoke_after_auto_release_voids_violation(client, users, conn, free_seat):
+    sid = flagged_session(client, users, free_seat)
+    clock.advance(minutes=16)
+    sweep_once()
+    assert me(client, users["A"])["user"]["violation_count"] == 1
+    rid = conn.execute("SELECT report_id FROM report WHERE session_id = ? ORDER BY report_id LIMIT 1",
+                       (sid,)).fetchone()[0]
+    res = client.post(f"/api/admin/reports/{rid}/review", json={"action": "revoke"}, headers=users["admin"])
+    assert res.status_code == 200 and res.json()["violation_revoked"] is True
+    assert me(client, users["A"])["user"]["violation_count"] == 0
+    v = conn.execute("SELECT revoked_at FROM violation WHERE session_id = ?", (sid,)).fetchone()
+    assert v["revoked_at"] is not None    # 不刪除歷史，只標記撤銷
+
+
+def test_T9c_revoke_pending_report_and_double_revoke(client, users, free_seat):
+    sid = overdue_away_session(client, users, free_seat)
+    rid = report(client, users["B"], sid).json()["report_id"]
+    assert client.post(f"/api/admin/reports/{rid}/review", json={"action": "revoke"},
+                       headers=users["admin"]).status_code == 200
+    assert me(client, users["A"])["current_seat"]["report_count"] == 0
+    again = client.post(f"/api/admin/reports/{rid}/review", json={"action": "revoke"}, headers=users["admin"])
+    assert again.status_code == 409
+
+
+# ---------------------------------------------------------------- T10 未登入
+
+@pytest.mark.parametrize("method,path", [
+    ("get", "/api/libraries"), ("get", "/api/libraries/1/seats"), ("post", "/api/sessions"),
+    ("post", "/api/sessions/1/away"), ("post", "/api/sessions/1/return"), ("post", "/api/sessions/1/leave"),
+    ("post", "/api/reports"), ("get", "/api/me"), ("get", "/api/me/history"), ("get", "/api/me/reports"),
+    ("get", "/api/me/violations"), ("get", "/api/admin/reports"), ("post", "/api/admin/reports/1/review"),
+    ("post", "/api/admin/seats/1/release"), ("get", "/api/admin/statistics"),
+])
+def test_T10_unauthenticated(client, method, path):
+    res = getattr(client, method)(path) if method == "get" else client.post(path, json={})
+    assert res.status_code == 401 and res.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_T10b_invalid_token(client):
+    res = client.get("/api/me", headers={"Authorization": "Bearer not-a-real-token"})
+    assert res.status_code == 401
+
+
+# ---------------------------------------------------------------- 其他規則
+
+def test_admin_api_requires_admin_role(client, users):
+    for path in ("/api/admin/reports", "/api/admin/statistics", "/api/admin/seats"):
+        res = client.get(path, headers=users["A"])
+        assert res.status_code == 403 and res.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_cannot_operate_other_users_session(client, users, free_seat):
+    sid = sit(client, users["A"], free_seat()).json()["session_id"]
+    for action in ("away", "return", "leave"):
+        res = client.post(f"/api/sessions/{sid}/{action}", headers=users["B"])
+        assert res.status_code == 403 and res.json()["error"]["code"] == "NOT_OWNER"
+
+
+def test_away_timer_is_server_side_and_survives_reload(client, users, free_seat):
+    sid = sit(client, users["A"], free_seat()).json()["session_id"]
+    client.post(f"/api/sessions/{sid}/away", headers=users["A"])
+    clock.advance(minutes=11, seconds=28)
+    cur = me(client, users["A"])["current_seat"]     # 等同重新整理
+    assert cur["status"] == "away"
+    assert cur["away_elapsed_seconds"] == 11 * 60 + 28
+    assert cur["away_remaining_seconds"] == 18 * 60 + 32
+    assert cur["is_overdue"] is False
+
+
+def test_overdue_seat_becomes_reportable_and_owner_notified(client, users, conn, free_seat):
+    sid = overdue_away_session(client, users, free_seat, "A")
+    assert sweep_once()["overdue_marked"] >= 1
+    lib = conn.execute("SELECT s.library_id FROM seat_session ss JOIN seat s ON s.seat_id = ss.seat_id "
+                       "WHERE ss.session_id = ?", (sid,)).fetchone()[0]
+    seat = next(s for s in client.get(f"/api/libraries/{lib}/seats", headers=users["B"]).json()["seats"]
+                if s["session_id"] == sid)
+    assert seat["is_overdue"] and seat["can_report"] and seat["status"] == "away"
+    own = next(s for s in client.get(f"/api/libraries/{lib}/seats", headers=users["A"]).json()["seats"]
+               if s["session_id"] == sid)
+    assert own["is_mine"] and own["can_report"] is False
+    types = [n["type"] for n in client.get("/api/me/notifications", headers=users["A"]).json()["items"]]
+    assert "away_overdue" in types
+
+
+def test_leave_and_return_flows(client, users, conn, free_seat):
+    seat = free_seat()
+    sid = sit(client, users["A"], seat).json()["session_id"]
+    assert client.post(f"/api/sessions/{sid}/return", headers=users["A"]).status_code == 409  # 未暫離
+    assert client.post(f"/api/sessions/{sid}/away", headers=users["A"]).status_code == 200
+    assert client.post(f"/api/sessions/{sid}/away", headers=users["A"]).status_code == 409  # 重複暫離
+    assert client.post(f"/api/sessions/{sid}/return", headers=users["A"]).status_code == 200
+    assert client.post(f"/api/sessions/{sid}/leave", headers=users["A"]).status_code == 200
+    assert me(client, users["A"])["current_seat"] is None
+    res = client.post(f"/api/sessions/{sid}/leave", headers=users["A"])
+    assert res.status_code == 404 and res.json()["error"]["code"] == "SESSION_NOT_FOUND"
+    actions = [h["action"] for h in client.get("/api/me/history", headers=users["A"]).json()["items"]]
+    assert actions[:4] == ["leave", "return", "away", "sit"]   # 由新到舊
+    # 座位已可被他人使用
+    assert sit(client, users["B"], seat).status_code == 201
+
+
+def test_report_missing_session(client, users):
+    res = report(client, users["B"], 999999)
+    assert res.status_code == 404 and res.json()["error"]["code"] == "SESSION_NOT_FOUND"
+
+
+def test_libraries_are_isolated(client, users, conn):
+    libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
+    assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商院圖書館", "法學院圖書館", "綜院圖書館"]
+    expected = {"中正圖書館": (48, 12, 9), "達賢圖書館": (36, 7, 6), "商院圖書館": (30, 5, 4),
+                "法學院圖書館": (24, 6, 3), "綜院圖書館": (24, 8, 2)}
+    all_ids = set()
+    for l in libs:
+        total, avail, away = expected[l["name"]]
+        assert (l["total_seats"], l["available"], l["away"]) == (total, avail, away)
+        assert l["available"] + l["occupied"] + l["away"] + l["flagged"] == l["total_seats"]
+        seats = client.get(f"/api/libraries/{l['library_id']}/seats", headers=users["A"]).json()["seats"]
+        assert len(seats) == total
+        nos = [s["seat_no"] for s in seats]
+        assert len(set(nos)) == len(nos)
+        ids = {s["seat_id"] for s in seats}
+        assert not ids & all_ids
+        all_ids |= ids
+
+
+def test_admin_release_and_manual_violation(client, users, conn, free_seat):
+    seat = free_seat()
+    sit(client, users["A"], seat)
+    res = client.post(f"/api/admin/seats/{seat}/release", json={"reason": "物品佔位", "record_violation": True},
+                      headers=users["admin"])
+    assert res.status_code == 200
+    data = me(client, users["A"])
+    assert data["current_seat"] is None and data["user"]["violation_count"] == 1
+    res = client.post(f"/api/admin/seats/{seat}/release", json={}, headers=users["admin"])
+    assert res.status_code == 404
+
+
+def test_admin_cannot_sit(client, users, free_seat):
+    res = sit(client, users["admin"], free_seat())
+    assert res.status_code == 403 and res.json()["error"]["code"] == "STUDENT_ONLY"
+
+
+def test_qr_sit(client, users, conn, free_seat):
+    seat = free_seat()
+    token = conn.execute("SELECT qr_token FROM seat WHERE seat_id = ?", (seat,)).fetchone()[0]
+    info = client.get(f"/api/seats/qr/{token}", headers=users["A"]).json()
+    assert info["seat"]["seat_id"] == seat and info["seat"]["status"] == "available"
+    res = client.post("/api/sessions", json={"qr_token": token}, headers=users["A"])
+    assert res.status_code == 201 and res.json()["seat_id"] == seat
+    assert client.get("/api/seats/qr/bogus", headers=users["A"]).status_code == 404
+
+
+def test_login_and_password_storage(client, conn):
+    bad = client.post("/api/auth/login", json={"student_no": "113000001", "password": "wrong"})
+    assert bad.status_code == 401
+    stored = conn.execute("SELECT password_hash FROM users WHERE student_no = '113000001'").fetchone()[0]
+    assert stored.startswith("pbkdf2_sha256$") and "nccu1234" not in stored
+
+
+def test_logout_invalidates_token(client, users):
+    assert client.post("/api/auth/logout", headers=users["C"]).status_code == 200
+    assert client.get("/api/me", headers=users["C"]).status_code == 401
+
+
+def test_profile_masks_student_no(client, users):
+    data = me(client, users["A"])["user"]
+    assert data["student_no_masked"] != "113000001" and "*" in data["student_no_masked"]
+
+
+def test_statistics(client, users):
+    data = client.get("/api/admin/statistics", headers=users["admin"]).json()
+    t = data["totals"]
+    assert t["seats"] == 162 and t["available"] == 38
+    assert len(data["daily_sits"]) == 7 and len(data["libraries"]) == 5
+    assert t["reports_total"] >= t["reports_established"] >= 0
+    assert t["violations_total"] > 0
+
+
+def test_dev_fast_forward(client, users, free_seat):
+    sid = sit(client, users["A"], free_seat()).json()["session_id"]
+    client.post(f"/api/sessions/{sid}/away", headers=users["A"])
+    assert client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": 31},
+                       headers=users["A"]).status_code == 403
+    res = client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": 31}, headers=users["admin"])
+    assert res.status_code == 200
+    assert report(client, users["B"], sid).status_code == 201

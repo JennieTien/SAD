@@ -1,0 +1,86 @@
+import { get } from '../api.js';
+import { esc, todayLong } from '../ui.js';
+import { mySeatCard, bindMySeatCard } from '../components.js';
+
+export async function mount(el, { state }) {
+  document.title = '首頁｜政大圖書館座位共享系統';
+
+  async function load() {
+    const libs = await get('/libraries');
+    draw(state.me, libs.libraries);
+  }
+
+  function draw(me, libraries) {
+    const totalAvail = libraries.reduce((s, l) => s + l.available, 0);
+    const best = [...libraries].sort((a, b) => b.available / b.total_seats - a.available / a.total_seats)[0];
+    const r = me.rules;
+    el.innerHTML = `
+      <section class="page-head">
+        <div>
+          <p class="eyebrow">${esc(todayLong())}</p>
+          <h1>歡迎回來，${esc(me.user.name)}</h1>
+          <p class="muted">目前五館共有 <strong class="num">${totalAvail}</strong> 個空位${best ? `，<strong>${esc(best.name)}</strong> 空位比例最高` : ''}。</p>
+        </div>
+      </section>
+
+      <div class="dash-grid">
+        <div class="dash-side">
+          <div id="mySeat">${mySeatCard(me)}</div>
+          <div class="card rules">
+            <h2 class="card-title">使用規則</h2>
+            <ol class="rule-list">
+              <li><strong>一人一席</strong>：同一時間只能使用一個座位，換座時原座位會自動釋出。</li>
+              <li><strong>暫離 ${r.away_limit_minutes} 分鐘</strong>：暫時離開請按「暫離」，期間座位保留給你。</li>
+              <li><strong>超時可檢舉</strong>：暫離超過 ${r.away_limit_minutes} 分鐘，其他同學可提出檢舉（不能檢舉自己，每人限一次）。</li>
+              <li><strong>雙人門檻</strong>：${r.report_threshold} 位不同同學檢舉後進入「待回座」，需在 ${r.return_deadline_minutes} 分鐘內返回。</li>
+              <li><strong>逾時釋出</strong>：期限內未返回，系統自動釋出座位並記違規一次。</li>
+            </ol>
+          </div>
+        </div>
+        <section class="dash-main" aria-labelledby="libsTitle">
+          <div class="section-head">
+            <h2 id="libsTitle">各館座位總覽</h2>
+            <div class="legend" aria-label="狀態圖例">
+              <span><i class="dot st-bg-available"></i>空位</span><span><i class="dot st-bg-occupied"></i>使用中</span>
+              <span><i class="dot st-bg-away"></i>暫離</span><span><i class="dot st-bg-flagged"></i>待回座</span>
+            </div>
+          </div>
+          <div class="lib-cards">
+            ${libraries.map((l) => libCard(l, me)).join('')}
+          </div>
+        </section>
+      </div>`;
+    bindMySeatCard(el, me);
+  }
+
+  await load();
+  return { refresh: load };
+}
+
+function libCard(l, me) {
+  const pct = Math.round(l.utilization * 100);
+  const mine = me.current_seat && me.current_seat.library_id === l.library_id;
+  const seg = (n, cls) => (n ? `<span class="seg st-bg-${cls}" style="flex:${n}" title=""></span>` : '');
+  const level = l.available === 0 ? '已滿' : l.available / l.total_seats < 0.15 ? '空位少' : '有空位';
+  return `
+    <article class="card lib-card">
+      <header class="lib-card-head">
+        <h3>${esc(l.name)}</h3>
+        ${mine ? '<span class="pill tone-info">我在這裡</span>' : ''}
+      </header>
+      <div class="lib-avail">
+        <span class="big num">${l.available}</span><span class="muted">/ ${l.total_seats} 空位</span>
+        <span class="pill tone-${l.available === 0 ? 'critical' : l.available / l.total_seats < 0.15 ? 'warn' : 'good'}">${level}</span>
+      </div>
+      <div class="stackbar" role="img" aria-label="空位 ${l.available}、使用中 ${l.occupied}、暫離 ${l.away}、待回座 ${l.flagged}">
+        ${seg(l.available, 'available')}${seg(l.occupied, 'occupied')}${seg(l.away, 'away')}${seg(l.flagged, 'flagged')}
+      </div>
+      <dl class="lib-stats">
+        <div><dt>使用中</dt><dd class="num">${l.occupied}</dd></div>
+        <div><dt>暫離</dt><dd class="num">${l.away}</dd></div>
+        <div><dt>待回座</dt><dd class="num">${l.flagged}</dd></div>
+        <div><dt>使用率</dt><dd class="num">${pct}%</dd></div>
+      </dl>
+      <a class="btn btn-primary btn-block" href="#/libraries/${l.library_id}">進入${esc(l.name)}</a>
+    </article>`;
+}
