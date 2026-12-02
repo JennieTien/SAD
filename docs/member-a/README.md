@@ -39,8 +39,8 @@ python -m app.import_seats seats.csv --deactivate-missing
 
 ```csv
 library,seat_no,zone,pos_row,pos_col
-law,1,靠窗閱覽區,1,1
-law,2,靠窗閱覽區,1,2
+law,1,示範 A 區,1,1
+law,2,示範 A 區,1,2
 ```
 
 | 欄位 | 說明 |
@@ -62,7 +62,7 @@ Excel 存檔時請選「CSV UTF-8（逗號分隔）」，中文才不會亂碼�
 - **停用不刪除**：停用的座位 `is_active = 0`，不出現在座位圖、不能入座、QR Code 失效；歷史紀錄保留。重新列入 CSV 即可恢復啟用。
 - 匯入後自動更新 `library.total_seats` 與 `layout_cols`，並通知已開啟網頁的使用者重新整理。
 
-> 範例 CSV（法學院，兩個區域、每列 4 席）僅示範格式，**不是法學院圖書館的實際配置**。
+> 範例 CSV 只用來示範檔案格式：區域名稱「示範 A 區／示範 B 區」與座位排列都是虛構的，**不代表法學院圖書館的實際分區或配置**。取得實際平面圖後，請依現場的分區名稱與位置重新填寫。
 
 ---
 

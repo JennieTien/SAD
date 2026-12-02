@@ -47,16 +47,16 @@ def test_import_sample_csv_updates_layout_and_keeps_qr(conn, fresh_db, client, u
     assert result.libraries == {"法學院圖書館": 24}
 
     s1 = law_seat(conn, 1)
-    assert (s1["zone"], s1["pos_row"], s1["pos_col"]) == ("靠窗閱覽區", 1, 1)
+    assert (s1["zone"], s1["pos_row"], s1["pos_col"]) == ("示範 A 區", 1, 1)
     assert s1["qr_token"] == before_token            # 既有座位的 QR Code 不變，不需重印
-    assert law_seat(conn, 24)["zone"] == "安靜自習區"
+    assert law_seat(conn, 24)["zone"] == "示範 B 區"
     lib = conn.execute("SELECT total_seats, layout_cols FROM library WHERE code = 'law'").fetchone()
     assert (lib["total_seats"], lib["layout_cols"]) == (24, 4)
 
     # API 與座位圖立即反映新配置；使用中的座位狀態不受影響
     data = client.get(f"/api/libraries/{law_id(conn)}/seats", headers=users["A"]).json()
     assert data["library"]["layout_cols"] == 4
-    assert {s["zone"] for s in data["seats"]} == {"靠窗閱覽區", "安靜自習區"}
+    assert {s["zone"] for s in data["seats"]} == {"示範 A 區", "示範 B 區"}
     assert data["library"]["available"] == 6            # seed：法學院 6 個空位
 
 
