@@ -100,7 +100,8 @@ frontend/
   js/actions.js      入座／暫離／回座／離座／檢舉操作
   js/views/          login, dashboard, library, qr, profile, admin
 docs/
-  ARCHITECTURE.md    架構、資料庫設計、API、三人分工
+  ARCHITECTURE.md    架構、資料庫設計、核心規則保護方式
+  TEAM.md            三人分工細節、時程、Git 流程
   TESTING.md         測試文件
 ```
 

@@ -90,12 +90,7 @@ APP_META（state_version：即時更新用）
 | **B：學生端前端與個人檔案** | 登入頁、首頁、五館切換、座位圖、座位操作視窗、QR 入座、個人檔案、RWD | `frontend/js/views/{login,dashboard,library,qr,profile}.js`、`components.js`、`actions.js`、`style.css` | 手機版、重新整理資料保留、倒數正確、無假按鈕 |
 | **C：檢舉系統、館員後台與測試文件** | 檢舉規則、通知、館員覆核／撤銷、統計報表、權限、測試與 README | `services.py`（檢舉／館員部分）、`routers/{reports,admin,me,auth}.py`、`views/admin.js`、`tests/`、`docs/` | T2、T3、T4、T5、T9、T10 |
 
-建議流程：
-
-1. 每人一個 feature branch（例如 `feature/seat-core`、`feature/student-ui`、`feature/admin-report`），透過 Pull Request 合併到 `main`，至少一位組員 review。
-2. 合併前必須 `python -m pytest` 全部通過。
-3. API 介面以本文件與 `/docs` 為準；要改回傳格式時先更新 README 的 API 表。
-4. 每週整合一次，用 README 的「課堂展示流程」從頭走一遍。
+**每個人的詳細工作項目、待完成清單、負責的測試、報告產出、4 週時程與 Git 流程，請見 [TEAM.md](TEAM.md)。**
 
 ## 6. 開發步驟（已完成狀態）
 
