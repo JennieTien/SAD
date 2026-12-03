@@ -506,77 +506,70 @@ main:focus { outline: none; }
 :root[data-theme="dark"] .plan img { filter: brightness(.88); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .plan img { filter: brightness(.88); } }
 
-/* 座位標記：疊在椅子上，顏色＋邊框樣式與方格圖一致 */
+/* 座位標記：疊在椅子上。空位用最醒目的實心綠，使用中改淡色，一眼就能找到空位；
+   形狀（實線／虛線／雙線）與方格圖一致，不只靠顏色區分 */
 .pseat {
   position: absolute; display: grid; place-items: center; padding: 0; margin: 0;
-  border: 2px solid transparent; border-radius: 4px; cursor: pointer; font: inherit;
-  font-size: calc(var(--z) * 9px); font-weight: 800; line-height: 1; overflow: visible; letter-spacing: -.06em;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .9);
+  border: 2px solid transparent; border-radius: 5px; cursor: pointer; font: inherit;
+  font-size: calc(var(--z) * 10px); font-weight: 800; line-height: 1; overflow: visible; letter-spacing: -.06em;
   transition: transform .1s;
 }
 .pseat span { display: none; }
 .plan.show-no .pseat span { display: block; }
-.pseat:hover { transform: scale(1.35); z-index: 3; }
-.pseat:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; z-index: 4; transform: scale(1.35); }
-.pseat.st-available { background: #21804a; color: #fff; border-color: #0f4a28; } /* 白字對比 4.9:1（--st-available 只有 3.5:1） */
-.pseat.st-occupied { background: var(--st-occupied); color: #fff; border-color: #7a1c1c; }
-.pseat.st-away { background: var(--st-away); color: #2b2100; border-color: #6b5200; border-style: dashed; }
+.pseat:hover { transform: scale(1.3); z-index: 3; }
+.pseat:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; z-index: 4; transform: scale(1.3); }
+.pseat.st-available { background: #21804a; color: #fff; border-color: #0f4a28; box-shadow: 0 1px 2px rgba(15, 74, 40, .35); } /* 白字對比 4.9:1 */
+.pseat.st-occupied { background: #f8dede; color: #8a1f1f; border-color: #c96a6a; }
+.pseat.st-away { background: #fbeab0; color: #4d3a00; border-color: #8a6a00; border-style: dashed; }
 .pseat.st-away.overdue { box-shadow: 0 0 0 2px var(--st-occupied); }
-.pseat.st-flagged { background: var(--st-flagged); color: #2a1300; border-color: #6b2f00; border-style: double; border-width: 3px; }
+.pseat.st-flagged { background: #fbd3b4; color: #5a2600; border-color: #a04a00; border-style: double; border-width: 3px; }
 .pseat.mine { outline: 3px solid var(--primary); outline-offset: 2px; z-index: 2; }
 .pseat.mine::after { content: "我"; position: absolute; top: -1.6em; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--on-primary); font-size: 10px; padding: 1px 4px; border-radius: 999px; white-space: nowrap; }
-.pseat.dim { background: #e4e8ee; color: #55616f; border: 1px dotted #8a95a3; box-shadow: none; }
+.pseat.dim { background: #eef1f4; color: #6b7682; border: 1px dotted #a3adb8; box-shadow: none; }
 .pseat.found { animation: seat-found 0.6s ease-in-out 3; z-index: 5; }
+/* 縮小檢視（不顯示編號）時標記只有 10px 左右：邊框改細、待回座改實線，避免變成一圈圈的雜訊 */
+.plan:not(.show-no) .pseat { border-width: 1px; border-radius: 3px; }
+.plan:not(.show-no) .pseat.st-flagged { border-style: solid; border-width: 2px; }
+:root[data-theme="dark"] .pseat.st-occupied { background: #4a2a2c; color: #ffd2d2; border-color: #b65a5a; }
+:root[data-theme="dark"] .pseat.st-away { background: #4d4220; color: #ffe9a6; border-color: #c9a53c; }
+:root[data-theme="dark"] .pseat.st-flagged { background: #55321c; color: #ffd4b0; border-color: #d27a36; }
+:root[data-theme="dark"] .pseat.dim { background: #2a323d; color: #9aa5b1; border-color: #56616f; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pseat.st-occupied { background: #4a2a2c; color: #ffd2d2; border-color: #b65a5a; }
+  :root:not([data-theme="light"]) .pseat.st-away { background: #4d4220; color: #ffe9a6; border-color: #c9a53c; }
+  :root:not([data-theme="light"]) .pseat.st-flagged { background: #55321c; color: #ffd4b0; border-color: #d27a36; }
+  :root:not([data-theme="light"]) .pseat.dim { background: #2a323d; color: #9aa5b1; border-color: #56616f; }
+}
 
-/* ---------------------------------------------------------------- 簡易示意圖（平面圖重繪） */
+/* ---------------------------------------------------------------- 簡易示意圖（平面圖重繪）
+   底圖只用灰階淡色：書架、桌子、房間都退到背景，讓座位顏色成為畫面重點 */
 .plan .schematic { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; user-select: none;
-  --sv-bg: #eef1f5; --sv-floor: #ffffff; --sv-wall: #4a5562; --sv-line: #9aa5b1; --sv-text: #3d4855; --sv-muted: #6b7682;
-  --sv-room: #e9edf2; --sv-stairs: #e2e6ec; --sv-staff: #edf0f4; --sv-seminar: #f7e3ee; --sv-seminar-ink: #8a2f5c;
-  --sv-service: #dceff3; --sv-display: #f7f1cf; --sv-quiet: #ece7f6; --sv-quiet-line: #b7a8d6;
-  --sv-table: #dcc4a3; --sv-table-line: #a88761; --sv-sofa: #efe4d4; --sv-sofa-line: #c9b292;
-  --sv-blue: #cfe1f4; --sv-blue-line: #6f9fd0; --sv-red: #f4d3d3; --sv-red-line: #c98585; --sv-green: #d7ebcd; --sv-green-line: #8ab872;
-  --sv-orange: #fbe2cc; --sv-orange-line: #e0a06c; --sv-yellow: #fbefc4; --sv-yellow-line: #d9b74a; --sv-teal: #d3eef2; --sv-teal-line: #6fbac6; }
+  --sv-floor: #ffffff; --sv-wall: #5b6672; --sv-line: #c5ccd4; --sv-text: #46515d; --sv-muted: #7a8591;
+  --sv-room: #f0f2f5; --sv-seminar: #f5eef8; --sv-seminar-ink: #7a4a8f; --sv-service: #e8f3f4;
+  --sv-quiet: #f1eef9; --sv-quiet-line: #c4b8e0; --sv-shelf: #e3e7ec; --sv-table: #f1e7da; }
 .plan-scroll:has(.schematic) { background: var(--surface-3); }
-.plan.is-schematic .pseat { box-shadow: 0 0 0 1.5px #fff; }
 .sv-floor { fill: var(--sv-floor); }
-.sv-outline { fill: none; stroke: var(--sv-wall); stroke-width: 8; stroke-linejoin: round; }
-.sv-wall { stroke: var(--sv-wall); stroke-width: 6; stroke-linecap: round; }
-.sv-room { fill: var(--sv-room); stroke: var(--sv-line); stroke-width: 3; }
-.sv-room-stairs { fill: var(--sv-stairs); }
-.sv-room-staff { fill: var(--sv-staff); }
-.sv-room-seminar { fill: var(--sv-seminar); stroke: var(--sv-seminar-ink); stroke-opacity: .45; }
-.sv-room-service { fill: var(--sv-service); stroke: var(--sv-teal-line); }
-.sv-room-display { fill: var(--sv-display); stroke: var(--sv-yellow-line); }
+.sv-outline { fill: none; stroke: var(--sv-wall); stroke-width: 6; stroke-linejoin: round; }
+.sv-room { fill: var(--sv-room); stroke: var(--sv-line); stroke-width: 2; }
+.sv-room-seminar { fill: var(--sv-seminar); }
+.sv-room-service { fill: var(--sv-service); }
 .sv-area-quiet { fill: var(--sv-quiet); stroke: var(--sv-quiet-line); stroke-width: 2; stroke-dasharray: 10 6; }
-.sv-shelf { stroke-width: 1.5; }
-.sv-shelf-blue { fill: var(--sv-blue); stroke: var(--sv-blue-line); }
-.sv-shelf-red { fill: var(--sv-red); stroke: var(--sv-red-line); }
-.sv-shelf-green { fill: var(--sv-green); stroke: var(--sv-green-line); }
-.sv-shelf-orange { fill: var(--sv-orange); stroke: var(--sv-orange-line); }
-.sv-shelf-yellow { fill: var(--sv-yellow); stroke: var(--sv-yellow-line); }
-.sv-shelf-teal { fill: var(--sv-teal); stroke: var(--sv-teal-line); }
-.sv-table { fill: var(--sv-table); stroke: var(--sv-table-line); stroke-width: 1.5; }
-.sv-sofa { fill: var(--sv-sofa); stroke: var(--sv-sofa-line); stroke-width: 1.2; }
-.sv-label, .sv-room-label { fill: var(--sv-text); font-family: var(--font); font-weight: 700; paint-order: stroke; stroke: var(--sv-floor); stroke-width: 4px; stroke-linejoin: round; }
+.sv-shelf { fill: var(--sv-shelf); }
+.sv-table { fill: var(--sv-table); }
+.sv-label, .sv-room-label { fill: var(--sv-text); font-family: var(--font); font-weight: 700; paint-order: stroke; stroke: var(--sv-floor); stroke-width: 5px; stroke-linejoin: round; }
 .sv-room-label { fill: var(--sv-muted); font-weight: 600; stroke: none; }
 .sv-room-label-seminar { fill: var(--sv-seminar-ink); font-weight: 700; }
 .sv-label-entrance { fill: #b42828; }
 .sv-label-title { fill: var(--sv-muted); stroke: none; font-weight: 800; letter-spacing: .1em; }
 :root[data-theme="dark"] .plan .schematic {
-  --sv-floor: #1f2630; --sv-wall: #a9b4c1; --sv-line: #4b5768; --sv-text: #e8edf3; --sv-muted: #a9b4c1;
-  --sv-room: #262f3b; --sv-stairs: #2a3340; --sv-staff: #252d38; --sv-seminar: #3d2433; --sv-seminar-ink: #f1a9cb;
-  --sv-service: #1d3a40; --sv-display: #3a361e; --sv-quiet: #2b2740; --sv-quiet-line: #6f62a0;
-  --sv-table: #6b5236; --sv-table-line: #a88761; --sv-sofa: #4a4033; --sv-sofa-line: #7d6a50;
-  --sv-blue: #1f3a57; --sv-blue-line: #4f86c0; --sv-red: #4a2626; --sv-red-line: #b06a6a; --sv-green: #24402a; --sv-green-line: #6aa057;
-  --sv-orange: #4a3020; --sv-orange-line: #c98552; --sv-yellow: #48401c; --sv-yellow-line: #c2a23e; --sv-teal: #1d3d43; --sv-teal-line: #5aa8b4; }
+  --sv-floor: #1f2630; --sv-wall: #a9b4c1; --sv-line: #3e4957; --sv-text: #e8edf3; --sv-muted: #a9b4c1;
+  --sv-room: #262f3b; --sv-seminar: #322a3c; --sv-seminar-ink: #d6b4ea; --sv-service: #1f3439;
+  --sv-quiet: #29263a; --sv-quiet-line: #5e5490; --sv-shelf: #2c3542; --sv-table: #3a332a; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .plan .schematic {
-    --sv-floor: #1f2630; --sv-wall: #a9b4c1; --sv-line: #4b5768; --sv-text: #e8edf3; --sv-muted: #a9b4c1;
-    --sv-room: #262f3b; --sv-stairs: #2a3340; --sv-staff: #252d38; --sv-seminar: #3d2433; --sv-seminar-ink: #f1a9cb;
-    --sv-service: #1d3a40; --sv-display: #3a361e; --sv-quiet: #2b2740; --sv-quiet-line: #6f62a0;
-    --sv-table: #6b5236; --sv-table-line: #a88761; --sv-sofa: #4a4033; --sv-sofa-line: #7d6a50;
-    --sv-blue: #1f3a57; --sv-blue-line: #4f86c0; --sv-red: #4a2626; --sv-red-line: #b06a6a; --sv-green: #24402a; --sv-green-line: #6aa057;
-    --sv-orange: #4a3020; --sv-orange-line: #c98552; --sv-yellow: #48401c; --sv-yellow-line: #c2a23e; --sv-teal: #1d3d43; --sv-teal-line: #5aa8b4; }
+    --sv-floor: #1f2630; --sv-wall: #a9b4c1; --sv-line: #3e4957; --sv-text: #e8edf3; --sv-muted: #a9b4c1;
+    --sv-room: #262f3b; --sv-seminar: #322a3c; --sv-seminar-ink: #d6b4ea; --sv-service: #1f3439;
+    --sv-quiet: #29263a; --sv-quiet-line: #5e5490; --sv-shelf: #2c3542; --sv-table: #3a332a; }
 }
 :root[data-theme="dark"] .sv-label-entrance { fill: #f4a3a3; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sv-label-entrance { fill: #f4a3a3; } }

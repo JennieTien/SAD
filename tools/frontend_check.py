@@ -293,7 +293,7 @@ with sync_playwright() as p:
     page.goto(BASE + f"/#/libraries/{commerce['library_id']}")
     page.wait_for_selector(".plan .pseat")
     m_zoom = page.inner_text("#zoomLabel")
-    check("手機預設放大到可點選（80%）", m_zoom == "80%", m_zoom)
+    check("手機預設放大到可點選（100%）", m_zoom == "100%", m_zoom)
     check("手機平面圖頁面本身無水平捲動", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
     page.screenshot(path=str(OUT / "m-plan.png"), full_page=False)
     axe(page, "平面圖（手機）")

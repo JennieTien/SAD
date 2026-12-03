@@ -10,11 +10,11 @@
 輸出 frontend/floorplans/<code>.json：
   { "image": "...", "width": 2000, "height": 1404,
     "seats": [ { "no": "1", "zone": "北側靠窗座位", "x": 74, "y": 26, "w": 9, "h": 15 }, ... ],
-    "schematic": { "outline", "walls", "rooms", "areas", "shelves", "tables", "sofas", "labels" } }
+    "schematic": { "outline", "rooms", "areas", "shelves", "tables", "labels" } }
 
 schematic 是前端畫「簡易示意圖」用的向量資料（座標同原圖像素）：
-  - 書架、桌子、沙發：依顏色自動擷取（見 SHAPE_COLORS）
-  - 外牆輪廓、房間、隔間牆、區域名稱：線條與文字不易自動辨識，寫在 PLANS[code]["schematic"]
+  - 書架、桌子：依顏色自動擷取（見 SHAPE_COLORS）；相鄰書架再合併成一塊（merge_shelves），讓圖面簡潔
+  - 外牆輪廓、房間、區域名稱：線條與文字不易自動辨識，寫在 PLANS[code]["schematic"]
 x, y 為椅子中心點（原圖像素），w, h 為椅子大小。座位編號依「區域順序 → 由上而下 → 由左而右」。
 
 各館的區域劃分與排除範圍寫在下方 PLANS；換新平面圖時調整這裡即可。
@@ -52,36 +52,23 @@ PLANS = {
         "schematic": {
             # 外牆內緣（L 形建築）
             "outline": [(8, 8), (998, 8), (998, 433), (608, 433), (608, 884), (1994, 884), (1994, 1396), (8, 1396)],
-            # 隔間牆（線段）
-            "walls": [
-                (8, 1178, 392, 1178),        # 入口與辦公室之間
-                (448, 750, 548, 750), (548, 750, 548, 828),   # 新書展示角
-                (482, 828, 548, 828), (482, 828, 482, 884),
-                (775, 1218, 775, 1396),     # 網路資源檢索室東牆
-            ],
             # 房間：kind = seminar / service / stairs / room
             "rooms": [
                 {"x": 540, "y": 8, "w": 188, "h": 199, "kind": "stairs", "label": "樓梯・電梯"},
                 {"x": 528, "y": 322, "w": 229, "h": 105, "kind": "seminar", "label": "研討室（一）"},
-                {"x": 8, "y": 690, "w": 350, "h": 62, "kind": "room", "label": "廁所（女）"},
-                {"x": 8, "y": 758, "w": 182, "h": 70, "kind": "room", "label": "茶水間"},
-                {"x": 8, "y": 832, "w": 350, "h": 61, "kind": "room", "label": "廁所（男）"},
+                {"x": 8, "y": 690, "w": 350, "h": 203, "kind": "room", "label": "廁所・茶水間"},
                 {"x": 8, "y": 893, "w": 342, "h": 157, "kind": "stairs", "label": "樓梯・電梯"},
                 {"x": 8, "y": 1180, "w": 267, "h": 216, "kind": "room", "label": "辦公室"},
                 {"x": 277, "y": 1218, "w": 245, "h": 178, "kind": "room", "label": "資訊教室"},
                 {"x": 524, "y": 1218, "w": 251, "h": 178, "kind": "room", "label": "網路資源檢索室"},
-                {"x": 483, "y": 890, "w": 297, "h": 53, "kind": "staff", "label": "館員工作區"},
-                {"x": 788, "y": 890, "w": 152, "h": 113, "kind": "staff", "label": "館員工作區"},
-                {"x": 945, "y": 890, "w": 155, "h": 113, "kind": "staff", "label": "館員工作區"},
+                {"x": 483, "y": 890, "w": 617, "h": 113, "kind": "staff", "label": "館員工作區",
+                 "path": [(483, 890), (1100, 890), (1100, 1003), (788, 1003), (788, 943), (483, 943)],
+                 "label_at": (944, 950)},
                 {"x": 1108, "y": 890, "w": 237, "h": 115, "kind": "stairs", "label": "樓梯"},
                 {"x": 1713, "y": 888, "w": 281, "h": 110, "kind": "seminar", "label": "研討室（二）"},
                 {"x": 528, "y": 972, "w": 257, "h": 103, "kind": "service", "label": "服務台",
-                 "path": [(528, 972), (575, 972), (575, 1030), (785, 1030), (785, 1075), (528, 1075)]},
-                {"x": 548, "y": 1172, "w": 185, "h": 46, "kind": "service", "label": "電腦選位・自助借書", "small": True},
-                {"x": 627, "y": 945, "w": 110, "h": 37, "kind": "service", "label": "指定參考書", "small": True},
-                {"x": 470, "y": 698, "w": 50, "h": 48, "kind": "display", "label": "新書", "small": True},
-                {"x": 786, "y": 1225, "w": 44, "h": 170, "kind": "display", "label": "主題書展", "small": True, "vertical": True},
-                {"x": 285, "y": 1000, "w": 65, "h": 50, "kind": "service", "label": "還書箱", "small": True},
+                 "path": [(528, 972), (575, 972), (575, 1030), (785, 1030), (785, 1075), (528, 1075)],
+                 "label_at": (680, 1052)},
             ],
             # 有底色的區域（不擋點選）
             "areas": [
@@ -105,6 +92,53 @@ PLANS = {
         },
     },
 }
+
+# 簡化示意圖：相鄰（間隙 ≤ SHELF_GAP）的書架合成一塊，但合併後的範圍不能蓋到座位（含 SEAT_PAD 邊距）
+SHELF_GAP = 26
+SEAT_PAD = 11
+
+
+def merge_shelves(shelves, seats):
+    """把一群書架合成一個方塊，讓底圖不那麼雜亂；會蓋到座位的群組維持一座一座。"""
+    n = len(shelves)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def gap(a, b):
+        dx = max(a["x"] - (b["x"] + b["w"]), b["x"] - (a["x"] + a["w"]), 0)
+        dy = max(a["y"] - (b["y"] + b["h"]), b["y"] - (a["y"] + a["h"]), 0)
+        return max(dx, dy)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            # 閱報架（teal／orange）較零散，不併
+            if shelves[i]["kind"] in ("orange", "teal") or shelves[j]["kind"] in ("orange", "teal"):
+                continue
+            if gap(shelves[i], shelves[j]) <= SHELF_GAP:
+                parent[find(i)] = find(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(shelves[i])
+
+    def covers_seat(x0, y0, x1, y1):
+        return any(x0 - SEAT_PAD < s["x"] < x1 + SEAT_PAD and y0 - SEAT_PAD < s["y"] < y1 + SEAT_PAD for s in seats)
+
+    out = []
+    for g in groups.values():
+        x0 = min(r["x"] for r in g); y0 = min(r["y"] for r in g)
+        x1 = max(r["x"] + r["w"] for r in g); y1 = max(r["y"] + r["h"] for r in g)
+        if len(g) > 1 and not covers_seat(x0, y0, x1, y1):
+            out.append({"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "kind": "stack"})
+        else:
+            out += [{**r, "kind": "shelf"} for r in g]
+    out.sort(key=lambda r: (r["y"], r["x"]))
+    return out
+
 
 # 示意圖物件的顏色（原圖取樣）：(類別, 子類, RGB, 最小面積)
 SHAPE_COLORS = [
@@ -232,12 +266,15 @@ def build(code, preview=None):
         s["no"] = str(i)
     sch = dict(plan.get("schematic", {}))
     if sch:
-        sch.update(detect_shapes(img, sch.pop("shape_exclude", ())))
+        shapes = detect_shapes(img, sch.pop("shape_exclude", ()))
+        sch["shelves"] = merge_shelves(shapes["shelves"], seats)
+        sch["tables"] = shapes["tables"]          # 沙發不畫，減少雜訊
         sch["outline"] = [list(p) for p in sch["outline"]]
-        sch["walls"] = [list(w) for w in sch.get("walls", [])]
         for r in sch.get("rooms", []):
             if "path" in r:
                 r["path"] = [list(p) for p in r["path"]]
+            if "label_at" in r:
+                r["label_at"] = list(r["label_at"])
     out = {
         "library": code, "title": plan["title"], "image": f"/floorplans/{web.name}",
         "width": width, "height": height,
@@ -252,7 +289,7 @@ def build(code, preview=None):
     for z in out["zones"]:
         print(f"  {z}: {sum(1 for s in seats if s['zone'] == z)}")
     if sch:
-        print("  示意圖：", {k: len(sch[k]) for k in ("shelves", "tables", "sofas", "rooms")})
+        print("  示意圖：", {k: len(sch[k]) for k in ("shelves", "tables", "rooms")})
 
     if preview:
         from PIL import Image, ImageDraw

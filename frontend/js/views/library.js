@@ -218,10 +218,10 @@ export async function mount(el, { state, params }) {
     const sc = el.querySelector('#planScroll');
     return Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], (sc.clientWidth - 4) / plan.width));
   }
-  // 桌機：符合寬度；手機：放大到座位可以點選（0.8），再用捲動查看
+  // 桌機：符合寬度；手機：100%（標記約 20px，手指好點），再用捲動查看
   function defaultZoom(width) {
     const fit = (width - 4) / plan.width;
-    return fit >= 0.5 ? Math.min(fit, 1) : 0.8;
+    return fit >= 0.5 ? Math.min(fit, 1) : 1;
   }
   function applyZoom(z, { keepCenter = true } = {}) {
     const sc = el.querySelector('#planScroll');
@@ -234,7 +234,7 @@ export async function mount(el, { state, params }) {
     box.style.width = `${plan.width * z}px`;
     box.style.height = `${plan.height * z}px`;
     box.style.setProperty('--z', z);
-    box.classList.toggle('show-no', z >= 0.75);
+    box.classList.toggle('show-no', z >= 0.95);   // 縮小時只看顏色，放大才顯示編號
     if (keepCenter) {
       sc.scrollLeft = cx * z - sc.clientWidth / 2;
       sc.scrollTop = cy * z - sc.clientHeight / 2;
@@ -348,8 +348,24 @@ export async function mount(el, { state, params }) {
 
 // ---------------------------------------------------------------- 平面圖
 const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.25, 1.6, 2];
-const MARKER = 18;  // 座位標記大小（原圖像素）：比椅子略大方便點選，又不會蓋到相鄰椅子（相鄰約 21px）
+// 座位標記大小（原圖像素）：盡量大方便點選，但不能和相鄰座位重疊。
+// 多數座位間距 22px → 20px；少數靠很近的（最近 16px）自動縮小，保留 2px 間隙。
+const MARKER_MAX = 20;
+const MARKER_MIN = 14;
 const planCache = new Map();
+const sizeCache = new WeakMap();
+
+function markerSizes(p) {
+  if (!sizeCache.has(p)) {
+    const sizes = new Map(p.seats.map((a) => {
+      let nn = Infinity;
+      for (const b of p.seats) if (b !== a) nn = Math.min(nn, Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)));
+      return [a.no, Math.max(MARKER_MIN, Math.min(MARKER_MAX, nn - 2))];
+    }));
+    sizeCache.set(p, sizes);
+  }
+  return sizeCache.get(p);
+}
 
 export function loadFloorplan(code) {
   if (!code) return Promise.resolve(null);
@@ -378,11 +394,13 @@ function nextZoom(z, dir) {
 
 function planView(p, seats, filter) {
   const pos = new Map(p.seats.map((s) => [s.no, s]));
+  const sizes = markerSizes(p);
   const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
   const markers = seats.map((s) => {
     const c = pos.get(s.seat_no);
-    const style = `left:${pct(c.x - MARKER / 2, p.width)};top:${pct(c.y - MARKER / 2, p.height)};`
-      + `width:${pct(MARKER, p.width)};height:${pct(MARKER, p.height)}`;
+    const m = sizes.get(s.seat_no);
+    const style = `left:${pct(c.x - m / 2, p.width)};top:${pct(c.y - m / 2, p.height)};`
+      + `width:${pct(m, p.width)};height:${pct(m, p.height)}`;
     return seatMarker(s, style, filter);
   }).join('');
   const base = p.schematic
@@ -397,8 +415,8 @@ function planView(p, seats, filter) {
     </div>`;
 }
 
-// 簡易示意圖：依平面圖量測的外牆、房間、書架、桌子重新繪製（座標同原圖像素，所以座位位置不變）。
-// 顏色全部由 CSS 的 .sv-* 類別決定，深色模式自動切換。
+// 簡易示意圖：只畫外牆、房間、書架（相鄰的已合併成一塊）與桌子，全部用淡色，讓彩色的座位標記最醒目。
+// 座標同原圖像素，所以座位位置不變。顏色由 CSS 的 .sv-* 類別決定，深色模式自動切換。
 function schematicSvg(p) {
   const sc = p.schematic;
   const pts = (list) => list.map(([x, y]) => `${x},${y}`).join(' ');
@@ -411,14 +429,11 @@ function schematicSvg(p) {
   const rooms = (sc.rooms || []).map((r) => {
     const cls = `sv-room sv-room-${r.kind}`;
     const shape = r.path ? `<polygon class="${cls}" points="${pts(r.path)}"/>` : rect(r, cls, 4);
-    const size = r.small ? 13 : (r.kind === 'seminar' ? 22 : 17);
-    const cx = r.path ? r.x + r.w / 2 : r.x + r.w / 2;
-    const cy = r.path ? r.y + r.h * 0.78 : r.y + r.h / 2;
-    return shape + text(cx, cy, r.label, { size, cls: `sv-room-label sv-room-label-${r.kind}`, vertical: r.vertical });
+    const size = r.kind === 'seminar' ? 22 : 18;
+    const [cx, cy] = r.label_at || [r.x + r.w / 2, r.y + r.h / 2];
+    return shape + text(cx, cy, r.label, { size, cls: `sv-room-label sv-room-label-${r.kind}` });
   }).join('');
-  const walls = (sc.walls || []).map(([x1, y1, x2, y2]) => `<line class="sv-wall" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`).join('');
-  const shelves = (sc.shelves || []).map((s) => rect(s, `sv-shelf sv-shelf-${s.kind}`, 2)).join('');
-  const sofas = (sc.sofas || []).map((s) => rect(s, 'sv-sofa', 5)).join('');
+  const shelves = (sc.shelves || []).map((s) => rect(s, 'sv-shelf', 3)).join('');
   const tables = (sc.tables || []).map((t) => (t.round
     ? `<ellipse class="sv-table" cx="${t.x + t.w / 2}" cy="${t.y + t.h / 2}" rx="${t.w / 2}" ry="${t.h / 2}"/>`
     : rect(t, 'sv-table', 3))).join('');
@@ -426,7 +441,7 @@ function schematicSvg(p) {
 
   return `<svg class="schematic" viewBox="0 0 ${p.width} ${p.height}" role="img" aria-label="${esc(p.title)}座位示意圖">
     <polygon class="sv-floor" points="${pts(sc.outline)}"/>
-    ${areas}${rooms}${shelves}${sofas}${tables}${walls}
+    ${areas}${rooms}${shelves}${tables}
     <polygon class="sv-outline" points="${pts(sc.outline)}"/>
     ${labels}
   </svg>`;
