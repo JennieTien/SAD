@@ -71,7 +71,7 @@ export async function mount(el, { state, params }) {
   // 目前要畫的平面圖：分區圖或整館圖（兩者欄位相同，planView 都能畫）
   function viewPlan() {
     const sec = curSection();
-    return sec ? { title: `${plan.title} ${sec.id} 區`, width: sec.width, height: sec.height, seats: sec.seats, schematic: sec.schematic } : plan;
+    return sec ? { title: `${plan.title} ${sec.id} 區`, width: sec.width, height: sec.height, marker: sec.marker, seats: sec.seats, schematic: sec.schematic } : plan;
   }
   function pageHash() {
     const qs = new URLSearchParams();
@@ -156,6 +156,7 @@ export async function mount(el, { state, params }) {
             <span><i class="dot st-bg-available"></i>空位</span>
             <span><i class="dot st-bg-occupied"></i>使用中</span>
             <span><i class="dot st-bg-away"></i>暫離中</span>
+            <span><i class="dot st-bg-report"></i>可檢舉</span>
             <span><i class="dot st-bg-flagged"></i>待回座</span>
             <span><i class="dot dot-mine"></i>我的座位</span>
           </div>
@@ -455,13 +456,13 @@ function nextZoom(z, dir) {
   return [...ZOOMS].reverse().find((v) => v < z - 0.001) ?? ZOOMS[0];
 }
 
-// sizes：座位標記大小，一律用整館座位算（分區圖只是平移，相鄰距離不變）
+// 分區圖重新排版過，所有標記一樣大（p.marker）；整館圖則依與鄰座的距離決定大小（sizes）
 function planView(p, seats, filter, sizes = markerSizes(p)) {
   const pos = new Map(p.seats.map((s) => [s.no, s]));
   const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
   const markers = seats.map((s) => {
     const c = pos.get(s.seat_no);
-    const m = sizes.get(s.seat_no);
+    const m = p.marker || sizes.get(s.seat_no);
     const style = `left:${pct(c.x - m / 2, p.width)};top:${pct(c.y - m / 2, p.height)};`
       + `width:${pct(m, p.width)};height:${pct(m, p.height)}`;
     return seatMarker(s, style, filter);
@@ -500,7 +501,7 @@ function schematicSvg(p) {
   const tables = (sc.tables || []).map((t) => (t.round
     ? `<ellipse class="sv-table" cx="${t.x + t.w / 2}" cy="${t.y + t.h / 2}" rx="${t.w / 2}" ry="${t.h / 2}"/>`
     : rect(t, 'sv-table', 3))).join('');
-  const labels = (sc.labels || []).map((l) => text(l.x, l.y, l.text, { size: l.size || 18, cls: `sv-label${l.kind ? ' sv-label-' + l.kind : ''}` })).join('');
+  const labels = (sc.labels || []).map((l) => text(l.x, l.y, l.text, { size: l.size || 18, cls: `sv-label${l.kind ? ' sv-label-' + l.kind : ''}`, vertical: l.vertical })).join('');
 
   // 分區圖沒有外牆輪廓，改用 floors（各切塊的範圍）當地板：先畫所有切塊的粗框線，再把地板蓋上去，
   // 相鄰切塊之間的接縫就被蓋掉，只留下整體外框（例如 L 形）
@@ -526,9 +527,10 @@ function sectionCounts(sec, seats, sectionOfNo) {
 // 選擇區域：總覽圖（可點選區域）＋區域卡片
 function sectionPicker(p, secs, seats, sectionOfNo, mySeatNo, libId) {
   const mySec = mySeatNo ? sectionOfNo(mySeatNo) : null;
-  const statusOf = new Map(seats.map((s) => [s.seat_no, s.status]));
+  const seatOf = new Map(seats.map((s) => [s.seat_no, s]));
+  const seatCls = (s) => (!s ? 'occupied' : s.status === 'away' && s.is_overdue ? 'report' : STATUS[s.status]?.cls || 'occupied');
   // 總覽圖上的座位只是小圓點（不能點），讓人看出哪一區比較空
-  const dots = p.seats.map((s) => `<circle class="ov-seat ov-${STATUS[statusOf.get(s.no)]?.cls || 'occupied'}" cx="${s.x}" cy="${s.y}" r="7"/>`).join('');
+  const dots = p.seats.map((s) => `<circle class="ov-seat ov-${seatCls(seatOf.get(s.no))}" cx="${s.x}" cy="${s.y}" r="7"/>`).join('');
   const regions = secs.map((sec) => {
     const c = sectionCounts(sec, seats, sectionOfNo);
     const big = sec.regions.reduce((a, r) => ((r[2] - r[0]) * (r[3] - r[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? r : a));

@@ -123,7 +123,7 @@ PLANS = {
                 ],
                 "labels": [
                     {"x": 191, "y": 174, "text": "中文書庫區（II）"},
-                    {"x": 877, "y": 38, "text": "中文書庫區（I）"},
+                    {"x": 877, "y": 218, "text": "中文書庫區（I）", "vertical": True},
                     {"x": 180, "y": 384, "text": "西文書庫區"},
                     {"x": 57, "y": 560, "text": "論文區", "size": 15},
                 ],
@@ -279,6 +279,102 @@ def detect_shapes(img_path, exclude=()):
     return out
 
 
+# 分區圖重新排版：所有座位標記一樣大（SEAT_MARK），相鄰座位中心至少相距 SEAT_SPACE；
+# 沒有座位的空間（書架、房間、走道）壓縮。只保留座位的上下左右相對位置，不維持真實比例。
+SEAT_MARK = 30
+SEAT_SPACE = 36
+
+
+def _axis_map(seats, axis, other):
+    """回傳把原座標映射到新座標的單調函數（x、y 軸各自計算）。
+
+    做法：同一軸上相差 6px 以內的座位視為同一列／欄（對齊到同一條線）；
+    兩張座位在「原本分得比較開的那一軸」上，新距離至少 SEAT_SPACE，所以任兩個標記都不會重疊；
+    其餘空白（相鄰列之間沒有座位衝突的部分）只保留一半、最多 90px。
+    """
+    coords = sorted({st[axis] for st in seats})
+    clusters = []
+    for v in coords:
+        if clusters and v - clusters[-1][-1] <= 6:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    centers = [sum(c) / len(c) for c in clusters]
+    idx = {v: i for i, c in enumerate(clusters) for v in c}
+    need = {}
+    for a in seats:
+        for b in seats:
+            i, j = idx[a[axis]], idx[b[axis]]
+            if i >= j:
+                continue
+            da, do = abs(a[axis] - b[axis]), abs(a[other] - b[other])
+            if da >= do:                                   # 這一軸是兩座位主要分開的方向
+                gap = SEAT_SPACE + min(max(0, da - 24) * 0.4, 28)   # 隔著桌子／走道的保留一點空間
+                need[(i, j)] = max(need.get((i, j), 0), gap)
+    new = [0.0] * len(centers)
+    for j in range(1, len(centers)):
+        v = new[j - 1] + min((centers[j] - centers[j - 1]) * 0.5, 90)
+        for i in range(j):
+            if (i, j) in need:
+                v = max(v, new[i] + need[(i, j)])
+        new[j] = v
+
+    def ext(e):                     # 最外側座位以外的空間：30px 內照原比例，再往外壓縮
+        return e if e <= 30 else 30 + (e - 30) * 0.3
+
+    def f(v):
+        if v <= centers[0]:
+            return new[0] - ext(centers[0] - v)
+        if v >= centers[-1]:
+            return new[-1] + ext(v - centers[-1])
+        for k in range(len(centers) - 1):
+            if centers[k] <= v <= centers[k + 1]:
+                t = (v - centers[k]) / (centers[k + 1] - centers[k])
+                return new[k] + t * (new[k + 1] - new[k])
+
+    def snap(v):                    # 座位：對齊到所屬列／欄的線上
+        return new[idx[v]]
+    return f, snap
+
+
+def relayout(out_seats, shapes, floors, labels, margin=24):
+    fx, sx = _axis_map(out_seats, "x", "y")
+    fy, sy = _axis_map(out_seats, "y", "x")
+
+    def box(r):
+        x0, x1 = fx(r["x"]), fx(r["x"] + r["w"])
+        y0, y1 = fy(r["y"]), fy(r["y"] + r["h"])
+        return {**r, "x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
+
+    seats2 = [{**st, "x": sx(st["x"]), "y": sy(st["y"])} for st in out_seats]
+    shapes2 = {k: [box(r) for r in v] for k, v in shapes.items()}
+    floors2 = [box(r) for r in floors]
+    labels2 = [{**lb, "x": fx(lb["x"]), "y": fy(lb["y"])} for lb in labels]
+    # 平移到左上角留 margin，並取整數
+    x_min = min(min(r["x"] for r in floors2), min(st["x"] for st in seats2) - SEAT_MARK)
+    y_min = min(min(r["y"] for r in floors2), min(st["y"] for st in seats2) - SEAT_MARK)
+    dx, dy = margin - x_min, margin - y_min
+
+    def rnd(r):
+        x0, y0 = round(r["x"] + dx), round(r["y"] + dy)
+        out = {**r, "x": x0, "y": y0}
+        if "w" in r:
+            out["w"] = round(r["x"] + r["w"] + dx) - x0
+            out["h"] = round(r["y"] + r["h"] + dy) - y0
+        return out
+
+    seats2 = [rnd(st) for st in seats2]
+    shapes2 = {k: [rnd(r) for r in v if r["w"] >= 2 and r["h"] >= 2] for k, v in shapes2.items()}
+    for r in shapes2.get("rooms", []):
+        if r["w"] < 24 * len(r.get("label", "")) or r["h"] < 50:
+            r.pop("label", None)                 # 壓縮後放不下文字的房間不標名稱
+    floors2 = [rnd(r) for r in floors2]
+    labels2 = [rnd(lb) for lb in labels2]
+    width = max(max(r["x"] + r["w"] for r in floors2), max(st["x"] for st in seats2) + SEAT_MARK) + margin
+    height = max(max(r["y"] + r["h"] for r in floors2), max(st["y"] for st in seats2) + SEAT_MARK) + margin
+    return seats2, shapes2, floors2, labels2, width, height
+
+
 def build_sections(plan, seats, sch):
     """依 PLANS[code]["sections"] 切出各區的平面圖（座標為分區圖自己的座標）。"""
     sections = []
@@ -326,16 +422,15 @@ def build_sections(plan, seats, sch):
                         item.pop("label", None)          # 被裁得太小的房間不放文字
                     shapes[key].append(item)
         floors = [{"x": to[0], "y": to[1], "w": src[2] - src[0], "h": src[3] - src[1]} for src, to in blocks]
-        width = max(f["x"] + f["w"] for f in floors) + 20
-        height = max(f["y"] + f["h"] for f in floors) + 20
+        out_seats, shapes, floors, labels, width, height = relayout(out_seats, shapes, floors, sec.get("labels", []))
         sections.append({
             "id": sec["id"], "name": sec["name"], "desc": sec["desc"], "color": sec["color"],
             "zones": sec["zones"],
             # 總覽圖上可點選的範圍（原圖座標）
             "regions": [list(src) for src, _ in blocks],
-            "width": width, "height": height,
+            "width": width, "height": height, "marker": SEAT_MARK,
             "seats": out_seats,
-            "schematic": {"floors": floors, **shapes, "labels": sec.get("labels", [])},
+            "schematic": {"floors": floors, **shapes, "labels": labels},
         })
     missing = [st["no"] for st in seats if st["zone"] not in zone_of]
     if plan.get("sections") and missing:
