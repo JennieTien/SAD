@@ -283,6 +283,8 @@ def library_summaries(conn) -> list[dict]:
             "away_overdue": c["overdue"],
             "flagged": c["flagged"],
             "utilization": round(in_use / total, 4) if total else 0,
+            # 人流量：實際在館內的人（使用中）÷ 座位數；暫離與待回座的人不在座位上，不計入
+            "crowd_rate": round(c["occupied"] / total, 4) if total else 0,
         })
     return result
 

@@ -385,6 +385,28 @@ def test_leave_and_return_flows(client, users, conn, free_seat):
     assert sit(client, users["B"], seat).status_code == 201
 
 
+def test_crowd_rate_counts_only_people_present(client, users, free_seat):
+    """人流量 = 使用中人數 ÷ 座位數；暫離者不在館內，不計入人流量（但仍計入使用率）。"""
+    def zz():
+        libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
+        return next(l for l in libs if l["name"] == "中正圖書館")
+
+    for l in client.get("/api/libraries", headers=users["A"]).json()["libraries"]:
+        assert l["crowd_rate"] == round(l["occupied"] / l["total_seats"], 4)
+        assert 0 <= l["crowd_rate"] <= l["utilization"] <= 1
+
+    before = zz()
+    sid = sit(client, users["A"], free_seat()).json()["session_id"]
+    after_sit = zz()
+    assert after_sit["occupied"] == before["occupied"] + 1
+    assert after_sit["crowd_rate"] == round((before["occupied"] + 1) / before["total_seats"], 4)
+
+    client.post(f"/api/sessions/{sid}/away", headers=users["A"])
+    after_away = zz()
+    assert after_away["crowd_rate"] == before["crowd_rate"]        # 暫離：人流量回落
+    assert after_away["utilization"] == after_sit["utilization"]   # 座位仍被保留
+
+
 def test_report_missing_session(client, users):
     res = report(client, users["B"], 999999)
     assert res.status_code == 404 and res.json()["error"]["code"] == "SESSION_NOT_FOUND"

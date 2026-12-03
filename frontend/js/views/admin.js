@@ -52,7 +52,7 @@ export async function mount(el, { state, params, navigate }) {
       <div class="stat-row">
         ${tile('空位', lib.available, 'available')}${tile('使用中', lib.occupied, 'occupied')}
         ${tile('暫離中', lib.away, 'away', `超時 ${lib.away_overdue}`)}${tile('待回座', lib.flagged, 'flagged')}
-        <div class="stat-tile"><span class="stat-label">使用率</span><span class="stat-value num">${Math.round(lib.utilization * 100)}%</span><span class="stat-sub">共 ${lib.total_seats} 席</span></div>
+        <div class="stat-tile"><span class="stat-label">使用率</span><span class="stat-value num">${Math.round(lib.utilization * 100)}%</span><span class="stat-sub">共 ${lib.total_seats} 席・人流量 ${Math.round(lib.crowd_rate * 100)}%</span></div>
       </div>
       <div class="card">
         <div class="section-head">

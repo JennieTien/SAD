@@ -218,3 +218,20 @@ export function avatar(name, size = '') {
   const ch = (name || '?').replace(/^測試學生\s*/, '').trim().slice(-1) || '?';
   return `<span class="avatar ${size}" aria-hidden="true">${esc(ch)}</span>`;
 }
+
+// 人流量（使用中人數 ÷ 座位數）分級：< 40% 人少、< 75% 適中、其餘擁擠
+export function crowdLevel(rate) {
+  const pct = Math.round((rate || 0) * 100);
+  if (pct < 40) return { pct, label: '人少', tone: 'good' };
+  if (pct < 75) return { pct, label: '適中', tone: 'warn' };
+  return { pct, label: '擁擠', tone: 'critical' };
+}
+
+export function crowdMeter(rate, { label = '目前人流量' } = {}) {
+  const c = crowdLevel(rate);
+  return `<div class="crowd" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${c.pct}" aria-label="${label} ${c.pct}%，${c.label}">
+      <div class="crowd-head"><span class="crowd-label">${label}</span>
+        <span class="crowd-pct num">${c.pct}%</span><span class="pill tone-${c.tone}">${c.label}</span></div>
+      <div class="crowd-track"><span class="crowd-fill" style="width:${c.pct}%"></span></div>
+    </div>`;
+}

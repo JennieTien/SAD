@@ -11,7 +11,7 @@ python -m pytest -v
 - 時間相關測試使用 `clock.advance(minutes=...)` 模擬時間經過，不需要真的等待。
 - 排程測試直接呼叫背景排程使用的 `sweep_once()`，**不經過任何 API 請求**，證明逾時釋出不依賴使用者開啟網頁。
 
-最近一次結果：**70 passed**（`test_acceptance.py` 49 項、`test_member_a.py` 21 項）。
+最近一次結果：**71 passed**（`test_acceptance.py` 50 項、`test_member_a.py` 21 項）。
 
 ## 驗收測試對照（企畫書第十五章）
 
@@ -55,6 +55,7 @@ python -m pytest -v
 | `test_logout_invalidates_token` | 登出後權杖失效 |
 | `test_profile_masks_student_no` | 學號部分遮蔽 |
 | `test_statistics` | 統計報表數值與結構 |
+| `test_crowd_rate_counts_only_people_present` | 人流量 = 使用中 ÷ 座位數；入座後上升、暫離後回落，使用率不變 |
 | `test_dev_fast_forward` | 快轉工具僅限館員，快轉後可檢舉 |
 
 ## 成員 A：座位匯入與 QR token（`test_member_a.py`）

@@ -136,7 +136,7 @@ docs/
 | GET | `/api/auth/demo-accounts` | 示範模式：測試帳號清單 |
 | POST | `/api/auth/logout` | 登出（刪除權杖） |
 | GET | `/api/auth/sso/nccu` | 政大 SSO（**尚未實作**，回傳 501） |
-| GET | `/api/libraries` | 五館資訊與即時統計 |
+| GET | `/api/libraries` | 五館資訊與即時統計（含使用率 `utilization`、人流量 `crowd_rate`） |
 | GET | `/api/libraries/:id/seats` | 指定館別座位與狀態（剩餘秒數由後端計算） |
 | GET | `/api/seats/qr/:token` | 由 QR Code 取得座位 |
 | POST | `/api/sessions` | 入座 `{seat_id}` 或 `{qr_token}`，換座需 `confirm_switch: true` |
