@@ -76,3 +76,16 @@ SMTP_SSL = os.environ.get("SMTP_SSL", "0") == "1"           # 1 = SMTPS（通常
 
 # 統計報表使用的時區（台灣時間 UTC+8）
 LOCAL_TZ_OFFSET_HOURS = 8
+
+# ---- 討論室揪團 ----
+# 討論室資料來源：mock = 資料庫中的測試資料（尚未串接政大討論室預約系統）
+ROOM_DATA_SOURCE = os.environ.get("ROOM_DATA_SOURCE", "mock")
+ROOM_OPEN_TIME = "08:00"            # 討論室開放時間（台灣時間）
+ROOM_CLOSE_TIME = "22:00"
+ROOM_SLOT_MINUTES = 30              # 時段單位：開始／結束時間必須是整點或半點
+ROOM_BOOKING_WINDOW_DAYS = 14       # 可預約今天起 14 天內
+GROUP_MIN_DURATION_MINUTES = 60
+GROUP_MAX_DURATION_MINUTES = 240
+GROUP_MAX_MEMBERS_LIMIT = 20
+GROUP_DEADLINE_REMINDER_MINUTES = 60   # 招募截止前多久提醒
+GROUP_ACTIVITY_REMINDER_MINUTES = 60   # 活動開始前多久提醒

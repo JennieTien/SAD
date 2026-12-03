@@ -36,6 +36,10 @@ def init_db(path: str | None = None) -> None:
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """既有資料庫的增量欄位（CREATE TABLE IF NOT EXISTS 不會替舊資料表加欄位）。"""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(notification)").fetchall()}
+    if "link" not in cols:
+        # 通知可附帶站內連結（例如揪團詳情 #/groups/12）；NULL 代表沒有連結，舊通知不受影響
+        conn.execute("ALTER TABLE notification ADD COLUMN link TEXT")
     user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "email" not in user_cols:
         # 政大信箱（@g.nccu.edu.tw）；第一次以驗證碼登入時才寫入，NULL = 尚未驗證

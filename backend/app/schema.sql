@@ -203,3 +203,233 @@ CREATE TABLE IF NOT EXISTS app_meta (
     value  INTEGER NOT NULL
 );
 INSERT OR IGNORE INTO app_meta(key, value) VALUES ('state_version', 0);
+
+-- =====================================================================
+-- 討論室揪團（Discussion Room Grouping）
+-- 日期／時段使用台灣當地時間（activity_date = YYYY-MM-DD，start_time = HH:MM，固定兩位數可直接字串比較），
+-- 另存 starts_at / ends_at（UTC ISO）供排程比較。所有資料只改狀態、不刪除。
+-- =====================================================================
+
+-- 討論室（目前為示範資料，尚未串接政大討論室預約系統） ---------------------------
+CREATE TABLE IF NOT EXISTS discussion_room (
+    room_id      INTEGER PRIMARY KEY,
+    library_id   INTEGER NOT NULL REFERENCES library(library_id),
+    room_no      TEXT    NOT NULL,                 -- 討論室編號，例如 DX-02
+    room_name    TEXT    NOT NULL,
+    capacity     INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 30),
+    description  TEXT,
+    is_active    INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    UNIQUE (library_id, room_no)
+);
+CREATE INDEX IF NOT EXISTS ix_room_library ON discussion_room(library_id);
+
+-- 討論室預約 -------------------------------------------------------------
+-- source：mock_external = 測試資料（模擬學校系統中他人的預約）；group = 揪團成團後產生的預約申請
+-- booking_status：pending 已成團待確認場地預約／confirmed 已確認／failed 預約失敗／cancelled 已取消
+-- 揪團成團「不等於」場地預約成功：尚未串接學校系統時一律停在 pending，由館員確認。
+CREATE TABLE IF NOT EXISTS room_booking (
+    booking_id      INTEGER PRIMARY KEY,
+    room_id         INTEGER NOT NULL REFERENCES discussion_room(room_id),
+    organizer_id    INTEGER NOT NULL REFERENCES users(user_id),
+    group_id        INTEGER UNIQUE REFERENCES group_invitation(group_id),   -- 每個揪團最多一筆預約
+    booking_date    TEXT    NOT NULL,
+    start_time      TEXT    NOT NULL,
+    end_time        TEXT    NOT NULL,
+    booking_status  TEXT    NOT NULL CHECK (booking_status IN ('pending', 'confirmed', 'failed', 'cancelled')),
+    source          TEXT    NOT NULL CHECK (source IN ('mock_external', 'group')),
+    external_ref    TEXT,                       -- 未來串接學校系統時的預約編號
+    status_note     TEXT,
+    reviewed_by     INTEGER REFERENCES users(user_id),
+    created_at      TEXT    NOT NULL,
+    updated_at      TEXT    NOT NULL,
+    CHECK (start_time < end_time),
+    CHECK (source <> 'group' OR group_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS ix_booking_room_date ON room_booking(room_id, booking_date);
+
+-- 同一個討論室不能在相同日期、重疊時段有兩筆有效預約
+CREATE TRIGGER IF NOT EXISTS trg_booking_no_overlap_insert
+BEFORE INSERT ON room_booking
+FOR EACH ROW WHEN NEW.booking_status IN ('pending', 'confirmed') AND EXISTS (
+    SELECT 1 FROM room_booking b
+    WHERE b.room_id = NEW.room_id AND b.booking_date = NEW.booking_date
+      AND b.booking_status IN ('pending', 'confirmed')
+      AND b.start_time < NEW.end_time AND NEW.start_time < b.end_time)
+BEGIN
+    SELECT RAISE(ABORT, 'ROOM_DOUBLE_BOOKED');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_booking_no_overlap_update
+BEFORE UPDATE OF booking_status, room_id, booking_date, start_time, end_time ON room_booking
+FOR EACH ROW WHEN NEW.booking_status IN ('pending', 'confirmed') AND EXISTS (
+    SELECT 1 FROM room_booking b
+    WHERE b.booking_id <> NEW.booking_id
+      AND b.room_id = NEW.room_id AND b.booking_date = NEW.booking_date
+      AND b.booking_status IN ('pending', 'confirmed')
+      AND b.start_time < NEW.end_time AND NEW.start_time < b.end_time)
+BEGIN
+    SELECT RAISE(ABORT, 'ROOM_DOUBLE_BOOKED');
+END;
+
+-- 揪團 -----------------------------------------------------------------
+-- status：recruiting 招募中 → formed 已成團（達最低人數）／failed 未成團（截止仍未達標）／cancelled 已取消
+-- 「已結束」由 ends_at 推導。
+CREATE TABLE IF NOT EXISTS group_invitation (
+    group_id              INTEGER PRIMARY KEY,
+    organizer_id          INTEGER NOT NULL REFERENCES users(user_id),
+    group_name            TEXT    NOT NULL CHECK (length(trim(group_name)) BETWEEN 1 AND 60),
+    library_id            INTEGER NOT NULL REFERENCES library(library_id),
+    room_id               INTEGER NOT NULL REFERENCES discussion_room(room_id),
+    activity_date         TEXT    NOT NULL,
+    start_time            TEXT    NOT NULL,
+    end_time              TEXT    NOT NULL,
+    starts_at             TEXT    NOT NULL,
+    ends_at               TEXT    NOT NULL,
+    min_members           INTEGER NOT NULL CHECK (min_members >= 2),
+    max_members           INTEGER NOT NULL,
+    description           TEXT    NOT NULL DEFAULT '',
+    recruitment_deadline  TEXT    NOT NULL,      -- UTC ISO
+    status                TEXT    NOT NULL DEFAULT 'recruiting'
+                          CHECK (status IN ('recruiting', 'formed', 'failed', 'cancelled')),
+    created_at            TEXT    NOT NULL,
+    formed_at             TEXT,
+    closed_at             TEXT,                  -- 未成團／取消的時間
+    deadline_reminded     INTEGER NOT NULL DEFAULT 0 CHECK (deadline_reminded IN (0, 1)),
+    activity_reminded     INTEGER NOT NULL DEFAULT 0 CHECK (activity_reminded IN (0, 1)),
+    CHECK (max_members >= min_members),
+    CHECK (start_time < end_time),
+    CHECK (recruitment_deadline <= starts_at),
+    CHECK (status <> 'formed' OR formed_at IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS ix_group_status ON group_invitation(status, recruitment_deadline);
+CREATE INDEX IF NOT EXISTS ix_group_room_date ON group_invitation(room_id, activity_date);
+
+-- 討論室必須屬於所選圖書館
+CREATE TRIGGER IF NOT EXISTS trg_group_room_library
+BEFORE INSERT ON group_invitation
+FOR EACH ROW WHEN NEW.library_id IS NOT (SELECT library_id FROM discussion_room WHERE room_id = NEW.room_id)
+BEGIN
+    SELECT RAISE(ABORT, 'ROOM_LIBRARY_MISMATCH');
+END;
+
+-- 同一討論室、同一天、重疊時段：不能同時有兩個進行中的揪團，也不能和有效預約重疊
+CREATE TRIGGER IF NOT EXISTS trg_group_room_conflict
+BEFORE INSERT ON group_invitation
+FOR EACH ROW WHEN EXISTS (
+        SELECT 1 FROM group_invitation g
+        WHERE g.room_id = NEW.room_id AND g.activity_date = NEW.activity_date
+          AND g.status IN ('recruiting', 'formed')
+          AND g.start_time < NEW.end_time AND NEW.start_time < g.end_time)
+    OR EXISTS (
+        SELECT 1 FROM room_booking b
+        WHERE b.room_id = NEW.room_id AND b.booking_date = NEW.activity_date
+          AND b.booking_status IN ('pending', 'confirmed')
+          AND b.start_time < NEW.end_time AND NEW.start_time < b.end_time)
+BEGIN
+    SELECT RAISE(ABORT, 'ROOM_TIME_CONFLICT');
+END;
+
+-- 狀態只能往前走：已成團只能改為取消；未成團／取消後不能重新開啟
+CREATE TRIGGER IF NOT EXISTS trg_group_status_flow
+BEFORE UPDATE OF status ON group_invitation
+FOR EACH ROW WHEN (OLD.status IN ('failed', 'cancelled') AND NEW.status <> OLD.status)
+              OR (OLD.status = 'formed' AND NEW.status NOT IN ('formed', 'cancelled'))
+BEGIN
+    SELECT RAISE(ABORT, 'INVALID_GROUP_STATUS');
+END;
+
+-- 達到最低成團人數才可以改為已成團
+CREATE TRIGGER IF NOT EXISTS trg_group_formed_requires_min
+BEFORE UPDATE OF status ON group_invitation
+FOR EACH ROW WHEN NEW.status = 'formed' AND OLD.status <> 'formed'
+    AND (SELECT COUNT(*) FROM group_member m
+         WHERE m.group_id = NEW.group_id AND m.member_status = 'joined') < NEW.min_members
+BEGIN
+    SELECT RAISE(ABORT, 'BELOW_MIN_MEMBERS');
+END;
+
+-- 揪團成員 ---------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS group_member (
+    id             INTEGER PRIMARY KEY,
+    group_id       INTEGER NOT NULL REFERENCES group_invitation(group_id),
+    user_id        INTEGER NOT NULL REFERENCES users(user_id),
+    joined_at      TEXT    NOT NULL,
+    member_status  TEXT    NOT NULL DEFAULT 'joined' CHECK (member_status IN ('joined', 'left')),
+    member_role    TEXT    NOT NULL DEFAULT 'member' CHECK (member_role IN ('organizer', 'member')),
+    left_at        TEXT,
+    -- 同一位使用者在同一個揪團只會有一筆成員資料（不能重複加入）
+    UNIQUE (group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS ix_member_user ON group_member(user_id, member_status);
+
+-- 參與人數不能超過最高人數（新增或重新加入時檢查）
+CREATE TRIGGER IF NOT EXISTS trg_member_max_insert
+BEFORE INSERT ON group_member
+FOR EACH ROW WHEN NEW.member_status = 'joined'
+    AND (SELECT COUNT(*) FROM group_member m WHERE m.group_id = NEW.group_id AND m.member_status = 'joined')
+        >= (SELECT max_members FROM group_invitation WHERE group_id = NEW.group_id)
+BEGIN
+    SELECT RAISE(ABORT, 'GROUP_FULL');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_member_max_rejoin
+BEFORE UPDATE OF member_status ON group_member
+FOR EACH ROW WHEN NEW.member_status = 'joined' AND OLD.member_status <> 'joined'
+    AND (SELECT COUNT(*) FROM group_member m WHERE m.group_id = NEW.group_id AND m.member_status = 'joined')
+        >= (SELECT max_members FROM group_invitation WHERE group_id = NEW.group_id)
+BEGIN
+    SELECT RAISE(ABORT, 'GROUP_FULL');
+END;
+
+-- 已取消／未成團的揪團不能再加入
+CREATE TRIGGER IF NOT EXISTS trg_member_group_open
+BEFORE INSERT ON group_member
+FOR EACH ROW WHEN NEW.member_status = 'joined'
+    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) NOT IN ('recruiting', 'formed')
+BEGIN
+    SELECT RAISE(ABORT, 'GROUP_CLOSED');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_member_group_open_rejoin
+BEFORE UPDATE OF member_status ON group_member
+FOR EACH ROW WHEN NEW.member_status = 'joined' AND OLD.member_status <> 'joined'
+    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) NOT IN ('recruiting', 'formed')
+BEGIN
+    SELECT RAISE(ABORT, 'GROUP_CLOSED');
+END;
+
+-- 群組聊天室：每個揪團最多一個，且只有已成團、人數達標才能建立 ------------------
+CREATE TABLE IF NOT EXISTS group_chat (
+    chat_id     INTEGER PRIMARY KEY,
+    group_id    INTEGER NOT NULL UNIQUE REFERENCES group_invitation(group_id),
+    created_at  TEXT    NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_chat_requires_formed
+BEFORE INSERT ON group_chat
+FOR EACH ROW WHEN (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) IS NOT 'formed'
+    OR (SELECT COUNT(*) FROM group_member m WHERE m.group_id = NEW.group_id AND m.member_status = 'joined')
+       < (SELECT min_members FROM group_invitation WHERE group_id = NEW.group_id)
+BEGIN
+    SELECT RAISE(ABORT, 'GROUP_NOT_FORMED');
+END;
+
+-- 聊天訊息（永久保留，不提供刪除） -------------------------------------------
+CREATE TABLE IF NOT EXISTS chat_message (
+    message_id  INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL REFERENCES group_chat(chat_id),
+    sender_id   INTEGER NOT NULL REFERENCES users(user_id),
+    content     TEXT    NOT NULL CHECK (length(trim(content)) BETWEEN 1 AND 1000),
+    sent_at     TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_message_chat ON chat_message(chat_id, message_id);
+
+-- 只有群組成員可以發送訊息
+CREATE TRIGGER IF NOT EXISTS trg_message_member_only
+BEFORE INSERT ON chat_message
+FOR EACH ROW WHEN NOT EXISTS (
+    SELECT 1 FROM group_chat c JOIN group_member m ON m.group_id = c.group_id
+    WHERE c.chat_id = NEW.chat_id AND m.user_id = NEW.sender_id AND m.member_status = 'joined')
+BEGIN
+    SELECT RAISE(ABORT, 'NOT_MEMBER');
+END;

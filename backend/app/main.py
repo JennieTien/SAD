@@ -14,9 +14,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, seed, services
+from . import config, db, group_services, seed, services
 from .errors import ApiError
-from .routers import admin, auth, dev, events, libraries, me, reports, sessions
+from .routers import admin, auth, dev, events, groups, libraries, me, reports, sessions
 
 logger = logging.getLogger("seats")
 
@@ -29,6 +29,15 @@ def sweep_once() -> dict:
         conn.close()
 
 
+def group_sweep_once() -> dict:
+    """討論室揪團排程：截止未成團、截止前提醒、活動前提醒。"""
+    conn = db.connect()
+    try:
+        return group_services.run_group_sweep(conn)
+    finally:
+        conn.close()
+
+
 async def scheduler_loop():
     """後端排程：不依賴任何使用者開啟網頁，定期處理暫離超時與待回座逾時。"""
     while True:
@@ -36,6 +45,9 @@ async def scheduler_loop():
             result = await run_in_threadpool(sweep_once)
             if result["auto_released"] or result["overdue_marked"]:
                 logger.info("sweep: %s", result)
+            g_result = await run_in_threadpool(group_sweep_once)
+            if any(g_result.values()):
+                logger.info("group sweep: %s", g_result)
         except Exception:  # noqa: BLE001 - 排程不可因單次錯誤停止
             logger.exception("sweep failed")
         await asyncio.sleep(config.SWEEP_INTERVAL_SECONDS)
@@ -52,6 +64,11 @@ async def lifespan(app: FastAPI):
             conn.close()
         if empty:
             logger.warning("資料庫為空，自動建立示範資料：%s", seed.seed())
+        else:
+            # 既有資料庫（升級前建立）：只補上討論室示範資料，不動座位資料
+            added = seed.seed_discussion_if_empty()
+            if added:
+                logger.warning("補建討論室揪團示範資料：%s", added)
     task = asyncio.create_task(scheduler_loop()) if config.ENABLE_SCHEDULER else None
     yield
     if task:
@@ -86,7 +103,7 @@ async def no_cache_static(request: Request, call_next):
 
 
 for r in (auth.router, libraries.router, sessions.router, reports.router, me.router, admin.router,
-          events.router, dev.router):
+          events.router, dev.router, groups.router):
     app.include_router(r)
 
 

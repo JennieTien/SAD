@@ -71,6 +71,32 @@ ACTIVITY_LOG（user_id=座位擁有者, actor_id=執行者, session_id, seat_id�
 APP_META（state_version：即時更新用）
 ```
 
+### 討論室揪團
+
+```
+LIBRARY 1 ─── * DISCUSSION_ROOM 1 ─── * ROOM_BOOKING（mock_external 測試資料／group 成團後的申請）
+                     │ 1                       │ 0..1
+                     └── * GROUP_INVITATION 1 ─┘
+USERS 1 ─── * GROUP_INVITATION（organizer）       GROUP_INVITATION 1 ─── * GROUP_MEMBER * ─── 1 USERS
+GROUP_INVITATION 1 ─── 0..1 GROUP_CHAT 1 ─── * CHAT_MESSAGE * ─── 1 USERS（sender）
+```
+
+狀態：`recruiting`（招募中）→ `formed`（達最低人數，於加入當下自動成團）／`failed`（截止仍未達標，由排程處理）／`cancelled`（發起人取消）。「已結束」由 `ends_at` 推導，資料不刪除。
+場地：成團後建立 `room_booking`，狀態 `pending`（已成團，待確認場地預約）→ 館員 `confirmed`／`failed`。**成團不等於預約成功。**
+
+| 規則 | 後端邏輯（group_services.py） | 資料庫限制（schema.sql） |
+|---|---|---|
+| 不能重複加入 | `409 ALREADY_JOINED` | `UNIQUE (group_id, user_id)` |
+| 不超過最高人數 | `409 GROUP_FULL` | 觸發器 `trg_member_max_insert` / `_rejoin` |
+| 達最低人數才成團、建群 | 加入交易內判斷人數後才成團 | `trg_group_formed_requires_min`、`trg_chat_requires_formed` |
+| 每個揪團一個群組 | — | `group_chat.group_id UNIQUE` |
+| 討論室不重複預約 | 發起前檢查、成團時再確認 | `trg_booking_no_overlap_*`、`trg_group_room_conflict` |
+| 只有成員能聊天 | `403 NOT_MEMBER` | `trg_message_member_only` |
+| 狀態不可倒退 | — | `trg_group_status_flow` |
+
+排程（`main.scheduler_loop` 每 5 秒）另外執行 `group_services.run_group_sweep()`：截止未成團、截止前 60 分鐘提醒、活動前 60 分鐘提醒；所有揪團動作執行前也會先 sweep。
+`notification` 新增可為 NULL 的 `link` 欄位（`db._migrate()` 會替既有資料庫補上），通知可直接連到揪團頁面。
+
 完整欄位見 [backend/app/schema.sql](../backend/app/schema.sql)。和企畫書的差異：
 
 - `USER` 命名為 `users`（`USER` 是 SQL 保留字）；新增 `password_hash`、`auth_provider`（預留 SSO）。

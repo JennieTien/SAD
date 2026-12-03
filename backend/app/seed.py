@@ -45,6 +45,7 @@ HISTORY_DAYS = 7
 RANDOM_SEED = 20261202
 
 TABLES_IN_DELETE_ORDER = [
+    "chat_message", "group_chat", "room_booking", "group_member", "group_invitation", "discussion_room",
     "notification", "activity_log", "violation", "report", "seat_session",
     "auth_token", "seat", "users", "library",
 ]
@@ -66,6 +67,7 @@ def seed(reset: bool = False, path: str | None = None, now: datetime | None = No
             for t in TABLES_IN_DELETE_ORDER:
                 conn.execute(f"DELETE FROM {t}")
             stats = _populate(conn, rng, now)
+            stats["discussion"] = _populate_discussion(conn, now)
         return stats
     finally:
         conn.close()
@@ -253,6 +255,143 @@ def _log(conn, action, uid, sid, seat_id, at, actor="self", detail=None):
         "INSERT INTO activity_log(user_id, actor_id, session_id, seat_id, action, detail, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (uid, uid if actor == "self" else actor, sid, seat_id, action, detail, _iso(at)))
+
+
+# ---------------------------------------------------------------------------
+# 討論室揪團示範資料
+# 討論室編號、容量與既有預約皆為「測試資料」，不代表各館實際討論室與即時預約狀況。
+# 使用獨立的亂數種子，不影響上方座位資料的產生結果。
+# ---------------------------------------------------------------------------
+
+DISCUSSION_RANDOM_SEED = 20261203
+MOCK_BOOKING_DAYS = 7          # 今天起 7 天內產生模擬的既有預約（第 8 天以後完全空閒，方便測試）
+MOCK_NOTE = "測試資料：模擬學校討論室系統中的既有預約"
+
+# (library code, 編號, 名稱, 容量, 說明)
+DISCUSSION_ROOMS = [
+    ("zhongzheng", "ZZ-D01", "討論室 1", 6, "白板、壁掛螢幕"),
+    ("zhongzheng", "ZZ-D02", "討論室 2", 6, "白板"),
+    ("zhongzheng", "ZZ-D03", "討論室 3", 8, "白板、HDMI 投影"),
+    ("zhongzheng", "ZZ-D04", "大型討論室", 12, "大型螢幕、視訊設備"),
+    ("daxian", "DX-D01", "討論室 1", 4, "小型討論桌、白板"),
+    ("daxian", "DX-D02", "討論室 2", 6, "白板、壁掛螢幕"),
+    ("daxian", "DX-D03", "討論室 3", 6, "白板"),
+    ("daxian", "DX-D04", "團體討論室", 10, "大型螢幕"),
+    ("commerce", "CM-D01", "討論室 1", 6, "白板、壁掛螢幕"),
+    ("commerce", "CM-D02", "討論室 2", 8, "投影設備"),
+    ("social", "SS-D01", "討論室 1", 6, "白板"),
+    ("social", "SS-D02", "討論室 2", 8, "白板、壁掛螢幕"),
+    ("social", "SS-D03", "研討室", 12, "投影、視訊設備"),
+]
+
+
+def _populate_discussion(conn, now: datetime) -> dict:
+    from . import group_services as gs   # 延遲匯入，避免循環相依
+
+    rng = random.Random(DISCUSSION_RANDOM_SEED)
+    tz = gs.TZ
+    today = now.astimezone(tz).date()
+
+    def uid(student_no):
+        row = conn.execute("SELECT user_id FROM users WHERE student_no = ?", (student_no,)).fetchone()
+        return row[0] if row else None
+
+    def local(day_offset, hm):
+        d = today + timedelta(days=day_offset)
+        return gs.to_utc(d.isoformat(), hm)
+
+    rooms = {}
+    for code, room_no, name, cap, desc in DISCUSSION_ROOMS:
+        lib_id = conn.execute("SELECT library_id FROM library WHERE code = ?", (code,)).fetchone()[0]
+        cur = conn.execute(
+            "INSERT INTO discussion_room(library_id, room_no, room_name, capacity, description) VALUES (?, ?, ?, ?, ?)",
+            (lib_id, room_no, name, cap, desc + "（示範資料）"))
+        rooms[room_no] = (cur.lastrowid, lib_id)
+
+    def add_group(organizer, room_no, day, start, end, min_m, max_m, name, desc, deadline, created, members):
+        room_id, lib_id = rooms[room_no]
+        date_str = (today + timedelta(days=day)).isoformat()
+        cur = conn.execute(
+            "INSERT INTO group_invitation(organizer_id, group_name, library_id, room_id, activity_date, start_time, "
+            "end_time, starts_at, ends_at, min_members, max_members, description, recruitment_deadline, status, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recruiting', ?)",
+            (organizer, name, lib_id, room_id, date_str, start, end, _iso(local(day, start)), _iso(local(day, end)),
+             min_m, max_m, desc, _iso(deadline), _iso(created)))
+        gid = cur.lastrowid
+        for i, m in enumerate([organizer] + members):
+            conn.execute("INSERT INTO group_member(group_id, user_id, joined_at, member_role) VALUES (?, ?, ?, ?)",
+                         (gid, m, _iso(created + timedelta(hours=i * 3)), "organizer" if i == 0 else "member"))
+        return gid, room_id, date_str
+
+    s1, s2, s3, s4 = (uid(f"1109{i:05d}") for i in (1, 2, 3, 4))
+    a, b, c = uid("113000001"), uid("113000002"), uid("113000003")
+    others = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE student_no LIKE '1109%'").fetchall()]
+    if None in (s1, s2, s3, s4, a, b, c):
+        return {"rooms": len(DISCUSSION_ROOMS), "groups": 0, "mock_bookings": 0}   # 沒有示範帳號：只建立討論室
+
+    # 1) 招募中：1 / 3 人
+    add_group(s1, "DX-D02", 2, "14:00", "17:00", 3, 6, "115-2 統計學期末考讀書團",
+              "一起準備統計學期末考，互相討論題目。", local(1, "22:00"), now - timedelta(hours=5), [])
+    # 2) 招募中：2 / 3 人，再 1 人加入就會自動成團（課堂展示用）
+    add_group(s2, "ZZ-D03", 1, "19:00", "21:00", 3, 5, "會計學期末小組報告討論",
+              "分工整理期末報告投影片，歡迎同組或修同一門課的同學。", local(1, "18:00"), now - timedelta(hours=8), [s3])
+    # 3) 已成團且活動已結束（含聊天紀錄）：測試學生 A 發起，B、C 參加
+    created = now - timedelta(days=6)
+    gid, room_id, date_str = add_group(a, "CM-D01", -3, "10:00", "12:00", 3, 4, "微積分期中考衝刺",
+                                       "期中考前最後衝刺，一起寫考古題。", local(-4, "22:00"), created, [b, c])
+    formed_at = created + timedelta(hours=6)
+    conn.execute("UPDATE group_invitation SET status = 'formed', formed_at = ?, activity_reminded = 1 WHERE group_id = ?",
+                 (_iso(formed_at), gid))
+    chat = conn.execute("INSERT INTO group_chat(group_id, created_at) VALUES (?, ?)", (gid, _iso(formed_at))).lastrowid
+    conn.execute(
+        "INSERT INTO room_booking(room_id, organizer_id, group_id, booking_date, start_time, end_time, booking_status, "
+        "source, status_note, created_at, updated_at) VALUES (?, ?, ?, ?, '10:00', '12:00', 'confirmed', 'group', ?, ?, ?)",
+        (room_id, a, gid, date_str, "示範資料：模擬館員已確認預約", _iso(formed_at), _iso(formed_at + timedelta(hours=3))))
+    for i, (sender, text) in enumerate([
+        (a, "大家好！成團了，我們週六 10 點在商院討論室 1 見。"),
+        (b, "好的～我會帶去年的考古題。"),
+        (c, "我負責整理積分技巧的筆記。"),
+        (a, "場地館員已經確認了，到時候見！"),
+        (b, "今天辛苦了，謝謝大家 🙌"),
+    ]):
+        conn.execute("INSERT INTO chat_message(chat_id, sender_id, content, sent_at) VALUES (?, ?, ?, ?)",
+                     (chat, sender, text, _iso(formed_at + timedelta(hours=2 + i * 10))))
+    # 4) 未成團（已截止）：測試學生 B 曾參加
+    gid, _, _ = add_group(s4, "SS-D02", -2, "15:00", "17:00", 4, 6, "英文簡報練習",
+                          "互相練習英文簡報並給回饋。", local(-3, "12:00"), now - timedelta(days=5), [b])
+    conn.execute("UPDATE group_invitation SET status = 'failed', closed_at = recruitment_deadline WHERE group_id = ?",
+                 (gid,))
+
+    # 模擬學校系統中他人的既有預約（測試資料）
+    bookings = 0
+    for day in range(MOCK_BOOKING_DAYS):
+        date_str = (today + timedelta(days=day)).isoformat()
+        for room_no, (room_id, _lib) in rooms.items():
+            for _ in range(rng.randint(0, 3)):
+                start_h = rng.randint(8, 19)
+                dur = rng.choice((1, 2, 2, 3))
+                start, end = f"{start_h:02d}:00", f"{min(start_h + dur, 22):02d}:00"
+                if not gs.room_is_free(conn, room_id, date_str, start, end):
+                    continue
+                conn.execute(
+                    "INSERT INTO room_booking(room_id, organizer_id, booking_date, start_time, end_time, booking_status, "
+                    "source, status_note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'confirmed', 'mock_external', ?, ?, ?)",
+                    (room_id, rng.choice(others), date_str, start, end, MOCK_NOTE, _iso(now), _iso(now)))
+                bookings += 1
+    return {"rooms": len(DISCUSSION_ROOMS), "groups": 4, "mock_bookings": bookings}
+
+
+def seed_discussion_if_empty(path: str | None = None, now: datetime | None = None) -> dict | None:
+    """既有資料庫升級用：座位資料已存在、但還沒有討論室資料時，只補建討論室示範資料。"""
+    db.init_db(path)
+    conn = db.connect(path)
+    try:
+        if db.is_empty(conn) or conn.execute("SELECT COUNT(*) FROM discussion_room").fetchone()[0]:
+            return None
+        with db.transaction(conn):
+            return _populate_discussion(conn, now or clock.now())
+    finally:
+        conn.close()
 
 
 def regenerate_qr_tokens(path: str | None = None) -> int:

@@ -11,7 +11,9 @@ python -m pytest -v
 - 時間相關測試使用 `clock.advance(minutes=...)` 模擬時間經過，不需要真的等待。
 - 排程測試直接呼叫背景排程使用的 `sweep_once()`，**不經過任何 API 請求**，證明逾時釋出不依賴使用者開啟網頁。
 
-最近一次結果：**71 passed**（`test_acceptance.py` 50 項、`test_member_a.py` 21 項）。
+最近一次結果：**127 passed**（`test_acceptance.py` 50 項、`test_member_a.py` 21 項、`test_groups.py` 37 項、`test_email_auth.py` 19 項）。
+
+> `test_away_timer_is_server_side_and_survives_reload` 偶爾會差 1 秒而失敗（測試期間真實時鐘跨過整秒），與功能無關，單獨重跑即通過。
 
 ## 驗收測試對照（企畫書第十五章）
 
@@ -77,6 +79,33 @@ python -m pytest -v
 | `test_regen_qr_tokens` | 全部 token 更換且互不相同、不可預測格式、舊 token 404、新 token 可用 |
 | `test_regen_qr_twice_gives_different_tokens` | 每次產生都不同 |
 | `test_regen_qr_keeps_active_sessions` | 不影響使用中的座位 |
+
+## 討論室揪團（`test_groups.py`）
+
+活動日期一律使用「今天起第 10 天」：seed 的模擬預約只到第 7 天，時段一定空閒，結果可重現。排程測試直接呼叫 `group_sweep_once()`。
+
+| 編號 | 情境 | 測試函式 | 驗證內容 | 結果 |
+|---|---|---|---|---|
+| T1 | 成功發起揪團 | `test_T1_create_group` | 201、招募中、發起人自動成為第一位團員（1 人）、系統推薦容量足夠的討論室、未成團不申請場地、沒有聊天室 | 通過 |
+| T1b | 發起表單驗證 | `test_T1b_create_validation` | 人數、截止時間、開放時間、半點、時長、過去日期、容量不足、館別不符、空白名稱 → 422；館員 → 403 | 通過 |
+| T2 | 其他使用者加入 | `test_T2_other_user_joins` | 人數 +1、發起人收到「有人加入」通知（含活動名稱與連結） | 通過 |
+| T3 | 不能重複加入 | `test_T3_cannot_join_twice` | `409 ALREADY_JOINED`；資料庫 `UNIQUE (group_id, user_id)` 擋下 | 通過 |
+| T4 | 達最低人數自動成團 | `test_T4_reaching_min_forms_group_and_chat` | 已成團、建立唯一聊天室、成員名單、場地為「已成團，待確認場地預約」、所有成員收到成團通知；成團後加入的成員使用同一聊天室 | 通過 |
+| T4b | 資料庫層成團保護 | `test_T4b_database_guards_formation` | 人數不足改為已成團、未成團建聊天室、第二個聊天室、狀態倒退 → 觸發器／唯一限制擋下 | 通過 |
+| T5 | 未達最低人數 | `test_T5_not_enough_members_no_group` | 未成團前聊天室 `409`；截止後排程改為「未成團」、不建群組、不申請場地、成員收到通知、不重複處理 | 通過 |
+| T6 | 人數上限 | `test_T6_full_group_rejects_more` | 額滿後自動停止招募、通知成員、第 4 人 `409 GROUP_FULL`；資料庫觸發器擋下超額 INSERT | 通過 |
+| T7 | 招募截止 | `test_T7_cannot_join_after_deadline` | 已成團但截止 → `RECRUITMENT_CLOSED`；招募中且截止 → 加入前先判定未成團 `GROUP_FAILED` | 通過 |
+| T8 | 群組聊天 | `test_T8_members_can_chat` | 發送、順序、發送者、時間、`is_mine`、增量讀取、空白／超長訊息 422 | 通過 |
+| T9 | 聊天紀錄保存 | `test_T9_chat_persists_after_reload_and_relogin` | 重新登入（新權杖）與新連線後訊息仍在，資料庫有紀錄 | 通過 |
+| T10 | 活動結束保留紀錄 | `test_T10_history_kept_after_activity_ends` | 快轉 11 天後顯示「活動已結束」、聊天可讀、我的揪團仍列出；seed 的過去活動有 5 則訊息 | 通過 |
+| T11 | 預約衝突 | `test_T11_room_double_booking_blocked` | 同討論室重疊時段 `409 ROOM_TIME_CONFLICT`、相鄰時段可以；資料庫觸發器擋下重疊的有效預約與揪團 | 通過 |
+| T11b | 成團時再次確認場地 | `test_T11b_formation_rechecks_room` | 招募期間場地被他人預約 → 成團但場地「預約失敗」並通知，不假裝成功 | 通過 |
+| T12 | 權限 | `test_T12_permissions` | 非成員看不到名單、不能讀寫聊天室（403）；館員不能讀聊天內容、不能加入；只有發起人能取消；學生不能用場地確認 API | 通過 |
+| T12b | 未登入 | `test_T12b_unauthenticated`（12 個 API） | 全部 `401 UNAUTHORIZED` | 通過 |
+
+其他：退出與重新加入、取消揪團（保留紀錄、聊天室唯讀、釋出場地）、館員確認／標示失敗並通知、截止前與活動前提醒只發一次、同一人同時段不能參加兩個揪團、推薦容量足夠中最小的討論室、兩人同時搶最後名額（重複 5 次，每次恰好一人成功）、座位功能不受影響。
+
+前端以無頭 Edge（DevTools Protocol）走過：導覽列三個項目、尋找討論室（13 間、測試資料標示、依館別／人數／時段篩選）、揪團大廳、非成員聊天室鎖定、加入後自動成團、發送訊息與重新整理後保留、發起揪團表單與系統推薦、個人檔案「我的揪團」分類、通知連結、過去活動聊天紀錄、館員確認場地、手機 390px 無水平捲動、座位圖正常。
 
 ## 政大信箱驗證碼登入（`test_email_auth.py`）
 
