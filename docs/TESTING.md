@@ -78,6 +78,24 @@ python -m pytest -v
 | `test_regen_qr_twice_gives_different_tokens` | 每次產生都不同 |
 | `test_regen_qr_keeps_active_sessions` | 不影響使用中的座位 |
 
+## 政大信箱驗證碼登入（`test_email_auth.py`）
+
+| 測試 | 內容 |
+|---|---|
+| `test_only_nccu_google_mail_accepted`（6 種） | gmail、nccu.edu.tw、偽造網域、空白等 → 422，不寄信 |
+| `test_new_user_signs_up_with_code` | 寄信內容、大小寫不分、第一次登入需姓名（不消耗嘗試次數）、建立學生帳號且無密碼、第二次登入免姓名 |
+| `test_only_student_number_is_enough` | 只輸入學號自動補網域 |
+| `test_existing_account_is_linked_by_student_number` | 113000001@ 綁定到測試學生 A |
+| `test_code_is_single_use_and_hashed` | 資料庫只存雜湊；同一驗證碼不能用兩次 |
+| `test_wrong_code_attempts_then_locked` | 剩餘次數 4→1，第 5 次鎖定，鎖定後正確驗證碼也無效 |
+| `test_code_expires` | 10 分鐘後過期 |
+| `test_resend_cooldown_and_old_code_invalidated` | 60 秒內重寄 429；重寄後舊驗證碼失效 |
+| `test_hourly_limit` | 每小時 5 次上限 |
+| `test_dev_code_only_in_demo_mode_without_smtp` | 只有「示範模式＋未設定 SMTP」才回傳驗證碼；正式模式未設定 SMTP → 503 |
+| `test_smtp_delivery` / `test_smtp_failure_does_not_block_retry` | SMTP STARTTLS 寄送、真的寄信時不回傳驗證碼；寄信失敗 502 且不佔冷卻時間 |
+| `test_password_login_only_in_demo_mode` | `DEMO_MODE=0` 時密碼登入 403 |
+| `test_cannot_create_admin_and_email_is_unique` | 只會建立學生帳號；信箱唯一 |
+
 ## 前端走查（無頭 Edge 瀏覽器）
 
 開發環境沒有 Node.js，因此沒有前端單元測試。以下流程使用無頭 Edge 截圖，對真實後端逐步點擊操作：

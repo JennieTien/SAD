@@ -55,7 +55,8 @@ export async function mount(el, { state, params, reloadMe }) {
             <div><dt>姓名</dt><dd>${esc(u.name)}</dd></div>
             <div><dt>學號</dt><dd>${esc(u.student_no_masked)}</dd></div>
             <div><dt>身分</dt><dd>${u.role === 'admin' ? '圖書館管理員' : '學生'}</dd></div>
-            <div><dt>登入方式</dt><dd>${u.auth_provider === 'nccu_sso' ? '政大 SSO' : '模擬登入（原型）'}</dd></div>
+            <div><dt>登入方式</dt><dd>${u.email_verified_at ? '政大信箱驗證碼' : '測試帳號（示範模式）'}</dd></div>
+            <div><dt>政大信箱</dt><dd>${u.email ? esc(u.email) : '<span class="muted">尚未驗證</span>'}</dd></div>
             <div><dt>註冊時間</dt><dd>${fmtDate(u.created_at)}</dd></div>
             <div><dt>累積違規</dt><dd>${u.violation_count} 次 <a class="small" href="#/profile/violations">查看</a></dd></div>
           </dl>

@@ -421,6 +421,16 @@ textarea { width: 100%; resize: vertical; }
 .form .btn { margin-top: 4px; }
 .form-error { color: var(--tone-critical); background: var(--tone-critical-bg); padding: 8px 10px; border-radius: 8px; font-size: .88rem; }
 #ssoBtn { margin-top: 10px; }
+.email-input { display: flex; align-items: stretch; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.email-input:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.email-input input { border: 0; border-radius: 0; flex: 1; min-width: 0; outline: none; }
+.email-suffix { display: flex; align-items: center; padding: 0 10px; background: var(--surface-3); color: var(--text-2); font-size: .9rem; white-space: nowrap; }
+.code-input { font-size: 1.5rem; letter-spacing: .5em; text-align: center; font-variant-numeric: tabular-nums; }
+.code-actions { display: flex; justify-content: space-between; margin-top: 10px; font-size: .9rem; }
+.link-btn:disabled { color: var(--text-3); cursor: not-allowed; text-decoration: none; }
+.sent-to { overflow-wrap: anywhere; }
+.dev-code { background: var(--tone-warn-bg); color: var(--tone-warn); border-radius: 8px; padding: 8px 12px; font-size: .9rem; margin-bottom: 8px; }
+.dev-code .mono { font-size: 1.2rem; font-weight: 700; letter-spacing: .15em; }
 .demo-box { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--border-strong); }
 .demo-box h3 { margin-bottom: 2px; }
 .demo-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }

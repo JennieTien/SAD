@@ -46,9 +46,22 @@ CSV 格式與規則見 [docs/member-a/README.md](docs/member-a/README.md)，範�
 
 也可以用館員帳號在「館員後台 → 重建示範資料」按鈕執行（僅示範模式）。
 
-### 測試帳號
+### 登入：政大信箱驗證碼
 
-登入頁有「測試帳號快速登入」按鈕，也可以輸入學號與密碼登入。密碼皆為 `nccu1234`（資料庫只儲存 PBKDF2 雜湊）。
+登入頁輸入學號（或完整的 `學號@g.nccu.edu.tw`）→ 系統寄出 6 位數驗證碼 → 輸入驗證碼即可登入，不需要密碼。第一次登入的信箱會請你填姓名並自動建立學生帳號；信箱帳號等於既有學號時，會綁定到該帳號。
+
+- 只接受 `@g.nccu.edu.tw`；驗證碼只存雜湊、10 分鐘內有效、只能用一次、錯 5 次作廢。
+- 重新寄送需間隔 60 秒；同一信箱每小時最多 5 次、同一 IP 每小時最多 20 次。
+- **沒有設定 SMTP 時（本機開發）**：不會真的寄信，驗證碼直接顯示在登入畫面（僅限 `DEMO_MODE=1`），並寫入伺服器 log。
+- **正式寄信**：設定下方 `SMTP_*` 環境變數。以政大 Google 帳號寄信為例：在該帳號開啟兩步驟驗證並建立「應用程式密碼」，然後
+
+```bash
+SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USER=寄件帳號@g.nccu.edu.tw SMTP_PASSWORD=應用程式密碼 APP_SECRET=一組固定的隨機字串 python -m uvicorn app.main:app --port 8000
+```
+
+### 測試帳號（示範模式）
+
+登入頁有「測試帳號快速登入」按鈕。學號＋密碼登入（密碼 `nccu1234`，資料庫只儲存 PBKDF2 雜湊）只在示範模式開放，供展示與自動化測試使用；`DEMO_MODE=0` 時停用。
 
 | 帳號 | 學號 | 角色 |
 |---|---|---|
@@ -131,11 +144,13 @@ docs/
 
 | Method | Path | 說明 |
 |---|---|---|
-| POST | `/api/auth/login` | 學號＋密碼登入（設定 HttpOnly cookie） |
+| POST | `/api/auth/email/request-code` | 寄送登入驗證碼 `{email}`（可只填學號） |
+| POST | `/api/auth/email/verify` | 驗證碼登入 `{email, code, name?}`（第一次登入需 `name`；設定 HttpOnly cookie） |
+| GET | `/api/auth/methods` | 可用的登入方式、信箱網域、是否已設定寄信 |
+| POST | `/api/auth/login` | 學號＋密碼登入（**僅示範模式**） |
 | POST | `/api/auth/demo-login` | 示範模式：測試帳號一鍵登入 |
 | GET | `/api/auth/demo-accounts` | 示範模式：測試帳號清單 |
 | POST | `/api/auth/logout` | 登出（刪除權杖） |
-| GET | `/api/auth/sso/nccu` | 政大 SSO（**尚未實作**，回傳 501） |
 | GET | `/api/libraries` | 五館資訊與即時統計（含使用率 `utilization`、人流量 `crowd_rate`） |
 | GET | `/api/libraries/:id/seats` | 指定館別座位與狀態（剩餘秒數由後端計算） |
 | GET | `/api/seats/qr/:token` | 由 QR Code 取得座位 |
@@ -174,6 +189,12 @@ docs/
 | `ENABLE_SCHEDULER` | `1` | 背景排程（逾時自動釋出） |
 | `SWEEP_INTERVAL_SECONDS` | `5` | 排程檢查間隔 |
 | `COOKIE_SECURE` | `0` | 部署在 HTTPS 時設為 `1` |
+| `SMTP_HOST` | （空） | 寄信伺服器；空白 = 開發模式，不實際寄信 |
+| `SMTP_PORT` | `587` | |
+| `SMTP_USER` / `SMTP_PASSWORD` | （空） | SMTP 帳號與（應用程式）密碼 |
+| `SMTP_FROM` | 同 `SMTP_USER` | 寄件人 |
+| `SMTP_SSL` | `0` | `1` = SMTPS（port 465）；`0` = STARTTLS |
+| `APP_SECRET` | 啟動時隨機 | 驗證碼雜湊密鑰，**正式環境請設定固定值** |
 
 ---
 
@@ -210,7 +231,7 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 ### 注意事項
 
 - SQLite 版本請使用**單一 worker**。即時更新的版本號存在資料庫，多程序也能運作，但寫入併發量大時建議改用 PostgreSQL（schema 中的部分唯一索引與觸發器在 PostgreSQL 都有對應語法，需改寫 `db.py` 與觸發器）。
-- 正式上線前必須：`DEMO_MODE=0`、串接政大 SSO、執行 `python -m app.seed --regen-qr` 重新產生所有座位的 QR token（seed 使用固定亂數種子方便測試，token 可被預測）。
+- 正式上線前必須：`DEMO_MODE=0`、設定 `SMTP_*` 與 `APP_SECRET`、執行 `python -m app.seed --regen-qr` 重新產生所有座位的 QR token（seed 使用固定亂數種子方便測試，token 可被預測）。
 
 ---
 
@@ -218,7 +239,7 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 
 | 項目 | 狀態 |
 |---|---|
-| 政大 SSO 串接 | **未實作**。已預留 `users.auth_provider` 欄位與 `/api/auth/sso/nccu` 端點（目前回傳 501）。 |
+| 正式寄信 | 已實作 SMTP 寄送，但需要提供寄件帳號（例如政大 Google 帳號＋應用程式密碼）才會真的寄出；未設定時僅限示範模式在畫面顯示驗證碼。 |
 | 各館實際平面圖 | 未取得，使用示範格狀排列。取得後可用 `python -m app.import_seats` 以 CSV 匯入。 |
 | 簡訊／Email 通知 | 未實作，原型階段只有站內通知與即時更新。 |
 | QR Code 圖片產生 | 館員後台可顯示 QR Code，使用 cdnjs 的 `qrcode-generator`，**需要網路**；離線時改顯示連結。 |

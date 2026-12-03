@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+os.environ["SEAT_IGNORE_DOTENV"] = "1"     # 測試不讀取 backend/.env，避免真的寄信
 os.environ.setdefault("ENABLE_SCHEDULER", "0")
 os.environ.setdefault("AUTO_SEED", "0")
 os.environ.setdefault("DEMO_MODE", "1")

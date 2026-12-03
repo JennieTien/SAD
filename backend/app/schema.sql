@@ -52,6 +52,24 @@ CREATE TABLE IF NOT EXISTS auth_token (
     expires_at  TEXT    NOT NULL
 );
 
+-- 政大信箱驗證碼登入 -------------------------------------------------------
+-- users.email / users.email_verified_at 由 db._migrate() 加入（既有資料庫也適用）。
+-- 驗證碼只存雜湊；result：verified 已登入／superseded 被新驗證碼取代／locked 錯誤次數過多／
+-- expired 過期／send_failed 寄信失敗。所有紀錄保留，供頻率限制使用。
+CREATE TABLE IF NOT EXISTS email_verification (
+    verification_id  INTEGER PRIMARY KEY,
+    email            TEXT    NOT NULL,
+    code_hash        TEXT    NOT NULL,
+    created_at       TEXT    NOT NULL,
+    expires_at       TEXT    NOT NULL,
+    attempts         INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    consumed_at      TEXT,
+    result           TEXT CHECK (result IS NULL OR result IN ('verified', 'superseded', 'locked', 'expired', 'send_failed')),
+    request_ip       TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_email_verification_email ON email_verification(email, created_at);
+CREATE INDEX IF NOT EXISTS ix_email_verification_ip ON email_verification(request_ip, created_at);
+
 -- 10.4 SEAT_SESSION ----------------------------------------------------
 CREATE TABLE IF NOT EXISTS seat_session (
     session_id        INTEGER PRIMARY KEY,

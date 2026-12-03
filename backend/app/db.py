@@ -29,8 +29,20 @@ def init_db(path: str | None = None) -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        _migrate(conn)
     finally:
         conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """既有資料庫的增量欄位（CREATE TABLE IF NOT EXISTS 不會替舊資料表加欄位）。"""
+    user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "email" not in user_cols:
+        # 政大信箱（@g.nccu.edu.tw）；第一次以驗證碼登入時才寫入，NULL = 尚未驗證
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    if "email_verified_at" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email IS NOT NULL")
 
 
 def is_empty(conn: sqlite3.Connection) -> bool:
