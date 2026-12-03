@@ -210,33 +210,60 @@ with sync_playwright() as p:
     p3.wait_for_selector(".seat-grid")
     p3.screenshot(path=str(OUT / "d-library.png"), full_page=True)
 
-    # ---------------- 商院平面圖座位圖
+    # ---------------- 商院平面圖座位圖：先選區域，再看該區平面圖
     commerce = next(l for l in libs if l["name"] == "商院圖書館")
     plan = p3.evaluate("fetch('/floorplans/commerce.json').then(r=>r.json())")
+    secs = plan["sections"]
     p3.goto(BASE + f"/#/libraries/{commerce['library_id']}")
-    p3.wait_for_selector(".plan .pseat")
-    n_markers = p3.evaluate("document.querySelectorAll('.plan .pseat').length")
-    check("商院以平面圖顯示，標記數＝平面圖座位數＝總座位數",
-          n_markers == len(plan["seats"]) == commerce["total_seats"], f"{n_markers}/{len(plan['seats'])}/{commerce['total_seats']}")
-    # 每個標記都落在平面圖 JSON 的椅子中心（誤差 1px 以內，原圖座標）
-    off = p3.evaluate("""(plan) => {
-      const box = document.querySelector('.plan').getBoundingClientRect();
-      const k = plan.width / box.width;
-      const pos = Object.fromEntries(plan.seats.map(s => [s.no, s]));
-      let worst = 0;
-      for (const b of document.querySelectorAll('.plan .pseat')) {
-        const r = b.getBoundingClientRect();
-        const no = b.textContent.trim();
-        const cx = (r.left + r.width / 2 - box.left) * k, cy = (r.top + r.height / 2 - box.top) * k;
-        worst = Math.max(worst, Math.abs(cx - pos[no].x), Math.abs(cy - pos[no].y));
-      }
-      return worst;
-    }""", plan)
-    check("座位標記對準平面圖上的椅子", off <= 1.5, f"最大偏差 {off:.2f}px")
-    counts = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
-    check("平面圖狀態數與統計一致", counts == [commerce["available"], commerce["occupied"], commerce["away"], commerce["flagged"]], str(counts))
+    p3.wait_for_selector(".section-card")
+    check("商院先顯示選擇區域（卡片與總覽圖各 4 區）",
+          p3.locator(".section-card").count() == len(secs) == 4 and p3.locator(".ov-region").count() == 4)
+    check("分區座位數合計＝平面圖座位數＝總座位數",
+          sum(len(x["seats"]) for x in secs) == len(plan["seats"]) == commerce["total_seats"],
+          f"{[len(x['seats']) for x in secs]} / {commerce['total_seats']}")
+    card_av = p3.evaluate("[...document.querySelectorAll('.section-card b.num')].reduce((a, b) => a + Number(b.textContent), 0)")
+    check("各區空位數合計＝館內空位", card_av == commerce["available"], f"{card_av}/{commerce['available']}")
+    p3.screenshot(path=str(OUT / "d-sections.png"), full_page=True)
+    axe(p3, "選擇區域（桌機）")
+
+    # 逐區檢查：標記數、對準分區圖座標、狀態數
+    worst, total_counts = 0, [0, 0, 0, 0]
+    for i, sec in enumerate(secs):
+        if i == 0:
+            p3.click(f'.section-card[data-section="{sec["id"]}"]')
+        else:
+            p3.click(f'.section-tab[data-section="{sec["id"]}"]')
+        p3.wait_for_selector(".plan .pseat")
+        p3.wait_for_timeout(200)
+        n = p3.evaluate("document.querySelectorAll('.plan .pseat').length")
+        check(f"{sec['id']} 區平面圖標記數正確（網址帶 section）",
+              n == len(sec["seats"]) and f"section={sec['id']}" in p3.evaluate("location.hash"), f"{n}/{len(sec['seats'])}")
+        worst = max(worst, p3.evaluate("""(sec) => {
+          const box = document.querySelector('#planScroll .plan').getBoundingClientRect();
+          const k = sec.width / box.width;
+          const pos = Object.fromEntries(sec.seats.map(s => [s.no, s]));
+          let worst = 0;
+          for (const b of document.querySelectorAll('.plan .pseat')) {
+            const r = b.getBoundingClientRect();
+            const no = b.textContent.trim();
+            const cx = (r.left + r.width / 2 - box.left) * k, cy = (r.top + r.height / 2 - box.top) * k;
+            worst = Math.max(worst, Math.abs(cx - pos[no].x), Math.abs(cy - pos[no].y));
+          }
+          return worst;
+        }""", sec))
+        c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+        total_counts = [x + y for x, y in zip(total_counts, c)]
+    check("座位標記對準分區圖上的椅子", worst <= 1.5, f"最大偏差 {worst:.2f}px")
+    check("四區狀態數合計與統計一致", total_counts == [commerce["available"], commerce["occupied"], commerce["away"], commerce["flagged"]], str(total_counts))
     p3.screenshot(path=str(OUT / "d-plan.png"), full_page=True)
-    axe(p3, "平面圖（桌機）")
+    axe(p3, "分區平面圖（桌機）")
+
+    # 回到所有區域、瀏覽器上一頁回到分區
+    p3.click('.section-nav [data-section=""]')
+    p3.wait_for_selector(".section-card")
+    p3.go_back()
+    p3.wait_for_selector(".plan .pseat")
+    check("「上一頁」回到剛才的分區", f"section={secs[-1]['id']}" in p3.evaluate("location.hash"), p3.evaluate("location.hash"))
 
     # 點選座位 → 開啟詳細視窗
     first_av = p3.get_attribute(".plan .pseat.st-available", "data-seat")
@@ -247,35 +274,47 @@ with sync_playwright() as p:
     p3.wait_for_function("!document.querySelector('.modal-backdrop')")
 
     # 縮放
+    cur_sec = next(x for x in secs if f"section={x['id']}" in p3.evaluate("location.hash"))
+    p3.click('[data-zoom="out"]')
     z0 = p3.inner_text("#zoomLabel")
     p3.click('[data-zoom="in"]')
     z1 = p3.inner_text("#zoomLabel")
-    w = p3.evaluate("document.querySelector('.plan').getBoundingClientRect().width")
-    check("放大按鈕改變平面圖大小", z0 != z1 and abs(w - 2000 * int(z1.rstrip('%')) / 100) < 2, f"{z0} → {z1}, {w:.0f}px")
+    w = p3.evaluate("document.querySelector('#planScroll .plan').getBoundingClientRect().width")
+    check("放大按鈕改變平面圖大小", z0 != z1 and abs(w - cur_sec["width"] * int(z1.rstrip('%')) / 100) < 2, f"{z0} → {z1}, {w:.0f}px")
 
-    # 搜尋 → 定位並開啟
-    p3.fill("#seatSearch", "150")
+    # 搜尋別區的座位 → 自動切到該區並開啟
+    target_no = next(x for x in secs if x["id"] != cur_sec["id"])["seats"][0]["no"]
+    target_sec = next(x["id"] for x in secs if any(st["no"] == target_no for st in x["seats"]))
+    p3.fill("#seatSearch", target_no)
     p3.press("#seatSearch", "Enter")
     p3.wait_for_selector(".modal-backdrop.show")
-    check("平面圖搜尋 150 號開啟視窗", " 150 號座位" in p3.inner_text(".modal-title"))
+    check(f"搜尋別區的 {target_no} 號：切到 {target_sec} 區並開啟視窗",
+          f" {target_no} 號座位" in p3.inner_text(".modal-title") and f"section={target_sec}" in p3.evaluate("location.hash"),
+          p3.evaluate("location.hash"))
     p3.keyboard.press("Escape")
 
-    # 重畫後保留捲動位置（先等前一步搜尋的平滑捲動結束）
+    # 重畫後保留捲動位置（先等前一步搜尋的平滑捲動結束；用最大的 B 區確保可以捲動）
+    p3.goto(BASE + f"/#/libraries/{commerce['library_id']}?section=B")
+    p3.wait_for_selector(".plan .pseat")
+    p3.click('[data-zoom="in"]')
+    p3.click('[data-zoom="in"]')
     p3.wait_for_timeout(1500)
-    sc_before = p3.evaluate("(() => { const s = document.getElementById('planScroll'); s.scrollTop = 300; s.scrollLeft = 400; return [s.scrollLeft, s.scrollTop]; })()")
+    sc_before = p3.evaluate("(() => { const s = document.getElementById('planScroll'); s.scrollTop = 200; s.scrollLeft = 300; return [s.scrollLeft, s.scrollTop]; })()")
     p3.evaluate("window.dispatchEvent(new CustomEvent('app:refresh'))")
     p3.wait_for_timeout(1200)
     sc_after = p3.evaluate("(() => { const s = document.getElementById('planScroll'); return [s.scrollLeft, s.scrollTop]; })()")
     check("即時更新重畫後保留平面圖位置", sc_before == sc_after, f"{sc_before} → {sc_after}")
 
-    # 切換為列表並記住
+    # 切換為列表並記住（列表只列該區座位）
     p3.click('[data-view="grid"]')
     p3.wait_for_selector(".seat-grid")
     p3.reload()
     p3.wait_for_selector(".seat-grid")
-    check("切換成列表並於重新整理後保留", p3.query_selector(".plan") is None)
+    n_grid = p3.evaluate("document.querySelectorAll('.seat-grid [data-seat]').length")
+    b_count = len(next(x for x in secs if x["id"] == "B")["seats"])
+    check("切換成列表並於重新整理後保留，列表只列該區", p3.query_selector("#planScroll") is None and n_grid == b_count, f"{n_grid}/{b_count}")
     p3.click('[data-view="plan"]')
-    p3.wait_for_selector(".plan")
+    p3.wait_for_selector("#planScroll .plan")
 
     # 資料庫與平面圖不一致（例如沒有重建 seed）→ 改用方格並提示
     def fake_plan(route):
@@ -291,6 +330,10 @@ with sync_playwright() as p:
 
     # 手機
     page.goto(BASE + f"/#/libraries/{commerce['library_id']}")
+    page.wait_for_selector(".section-card")
+    check("手機選擇區域頁面本身無水平捲動", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    axe(page, "選擇區域（手機）")
+    page.tap('.section-card[data-section="C"]')
     page.wait_for_selector(".plan .pseat")
     m_zoom = page.inner_text("#zoomLabel")
     check("手機預設放大到可點選（100%）", m_zoom == "100%", m_zoom)

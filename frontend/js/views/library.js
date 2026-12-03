@@ -1,5 +1,6 @@
 // 圖書館座位頁：館別切換、座位統計、座位配置圖、座位詳細資訊與操作。
 // 有實際平面圖的館（frontend/floorplans/<code>.json）預設以平面圖顯示，座位疊在平面圖的椅子上；
+// 平面圖有分區（sections）時，先顯示「選擇區域」，選好再看該區的平面圖（網址 ?section=A）。
 // 沒有平面圖或資料對不上時使用方格座位圖。
 import { get } from '../api.js';
 import { esc, STATUS, statusBadge, countdown, elapsed, fmtTime, openModal } from '../ui.js';
@@ -16,6 +17,7 @@ export async function mount(el, { state, params }) {
   // 首頁「一鍵前往空位」會帶 ?filter=available
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   let filter = ['all', 'available', 'reportable'].includes(q.get('filter')) ? q.get('filter') : 'all';
+  let sectionId = (q.get('section') || '').toUpperCase() || null;
   let modal = null;
   let openSeatId = null;
   let searchText = '';
@@ -49,10 +51,46 @@ export async function mount(el, { state, params }) {
     if (a.dataset.seat) return { sel: `[data-seat="${a.dataset.seat}"]` };
     if (a.dataset.view) return { sel: `[data-view="${a.dataset.view}"]` };
     if (a.dataset.zoom) return { sel: `[data-zoom="${a.dataset.zoom}"]` };
+    if (a.dataset.section) return { sel: `.section-card[data-section="${a.dataset.section}"]` };
     return null;
   }
 
-  const usePlan = () => !!plan && !planIssue && viewMode() === 'plan';
+  // ---------------------------------------------------------------- 分區
+  const sections = () => (plan && !planIssue && plan.sections) || [];
+  const curSection = () => sections().find((s) => s.id === sectionId) || null;
+  const isPicking = () => sections().length > 0 && !curSection();
+  function sectionOfNo(no) {
+    if (!plan?.sections) return null;
+    if (!plan._secOf) {
+      const zoneSec = new Map(plan.sections.flatMap((s) => s.zones.map((z) => [z, s.id])));
+      plan._secOf = new Map(plan.seats.map((s) => [s.no, zoneSec.get(s.zone)]));
+    }
+    return plan._secOf.get(no) || null;
+  }
+  const seatsShown = () => (curSection() ? data.seats.filter((s) => sectionOfNo(s.seat_no) === sectionId) : data.seats);
+  // 目前要畫的平面圖：分區圖或整館圖（兩者欄位相同，planView 都能畫）
+  function viewPlan() {
+    const sec = curSection();
+    return sec ? { title: `${plan.title} ${sec.id} 區`, width: sec.width, height: sec.height, seats: sec.seats, schematic: sec.schematic } : plan;
+  }
+  function pageHash() {
+    const qs = new URLSearchParams();
+    if (sectionId) qs.set('section', sectionId);
+    if (filter !== 'all') qs.set('filter', filter);
+    const str = qs.toString();
+    return `#/libraries/${libId}${str ? '?' + str : ''}`;
+  }
+  // 切換分區不重新載入頁面；用 pushState 讓瀏覽器「上一頁」可以回到選擇區域
+  function goSection(id, { scroll = true } = {}) {
+    sectionId = id;
+    zoom = null;
+    centerOnMine = true;
+    history.pushState(null, '', pageHash());
+    draw();
+    if (scroll) el.querySelector('.seatmap-card')?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+
+  const usePlan = () => !!plan && !planIssue && viewMode() === 'plan' && !isPicking();
 
   function draw() {
     const fk = focusKey();
@@ -72,8 +110,14 @@ export async function mount(el, { state, params }) {
       banner = `<div class="banner banner-info">你目前使用 <strong>${esc(cur.library_name)} ${esc(cur.seat_no)} 號座位</strong>（${STATUS[cur.status].label}）。
         在本館入座會先詢問是否釋出原座位。<a class="btn btn-sm btn-ghost" href="#/libraries/${cur.library_id}">前往${esc(cur.library_name)}</a></div>`;
     }
-    const zones = groupZones(data.seats);
-    const overdueCount = data.seats.filter((s) => s.can_report).length;
+    const secs = sections();
+    const sec = curSection();
+    const picking = isPicking();
+    const shown = seatsShown();
+    const zones = groupZones(shown);
+    const overdueCount = shown.filter((s) => s.can_report).length;
+    const mySeatNo = cur?.library_id === libId ? data.seats.find((s) => s.seat_id === cur.seat_id)?.seat_no : null;
+    const mineHere = !!mySeatNo && (!sec || sectionOfNo(mySeatNo) === sec.id);
 
     el.innerHTML = `
       <nav class="lib-tabs" aria-label="切換圖書館">
@@ -85,7 +129,7 @@ export async function mount(el, { state, params }) {
         <div>
           <h1>${esc(lib.name)}</h1>
           <p class="muted small">${plan && !planIssue
-    ? `座位圖依「${esc(plan.title)}平面配置圖」繪製，共 ${plan.seats.length} 個座位。`
+    ? `座位圖依「${esc(plan.title)}平面配置圖」繪製，共 ${plan.seats.length} 個座位${secs.length ? `，分為 ${secs.map((s) => s.id).join('、')} ${secs.length} 區` : ''}。`
     : '座位圖為示範排列，非館內實際平面配置。'}</p>
         </div>
       </section>
@@ -102,7 +146,12 @@ export async function mount(el, { state, params }) {
       ${banner}
 
       <section class="card seatmap-card">
-        <div class="seatmap-toolbar">
+        ${picking ? `<div class="section-head">
+          <h2>選擇區域</h2>
+          <p class="muted small">先選要去的區域，再查看該區的座位平面圖${mySeatNo ? `；你的座位在 <strong>${esc(sectionOfNo(mySeatNo))} 區</strong>` : ''}</p>
+        </div>` : ''}
+        ${secs.length && !picking ? sectionNav(secs, sec, data.seats, sectionOfNo) : ''}
+        ${picking ? '' : `<div class="seatmap-toolbar">
           <div class="legend" aria-label="狀態圖例">
             <span><i class="dot st-bg-available"></i>空位</span>
             <span><i class="dot st-bg-occupied"></i>使用中</span>
@@ -113,7 +162,7 @@ export async function mount(el, { state, params }) {
           <div class="chips" role="group" aria-label="篩選座位">
             ${chip('all', '全部')}${chip('available', `只看空位`)}${chip('reportable', `可檢舉（${overdueCount}）`)}
           </div>
-        </div>
+        </div>`}
         <form class="seat-search" id="seatSearchForm" role="search" aria-label="搜尋座位">
           <label class="sr-only" for="seatSearch">輸入座位編號</label>
           <input id="seatSearch" name="q" inputmode="numeric" autocomplete="off" enterkeyhint="search"
@@ -122,7 +171,7 @@ export async function mount(el, { state, params }) {
         </form>
         <p class="seat-search-msg" id="seatSearchMsg" role="status" aria-live="polite">${esc(searchMsg)}</p>
         ${planIssue ? `<p class="note small">${esc(planIssue)}</p>` : ''}
-        ${plan && !planIssue ? `
+        ${plan && !planIssue && !picking ? `
         <div class="plan-bar">
           <div class="seg-toggle" role="group" aria-label="座位圖顯示方式">
             <button type="button" class="seg-btn${usePlan() ? ' active' : ''}" data-view="plan" aria-pressed="${usePlan()}">平面圖</button>
@@ -133,15 +182,18 @@ export async function mount(el, { state, params }) {
             <span class="zoom-label num" id="zoomLabel"></span>
             <button type="button" class="icon-btn" data-zoom="in" aria-label="放大">＋</button>
             <button type="button" class="btn btn-sm btn-ghost" data-zoom="fit">全圖</button>
-            ${cur?.library_id === libId ? '<button type="button" class="btn btn-sm btn-ghost" data-zoom="mine">我的座位</button>' : ''}
+            ${mineHere ? '<button type="button" class="btn btn-sm btn-ghost" data-zoom="mine">我的座位</button>' : ''}
           </div>` : ''}
         </div>` : ''}
-        ${usePlan() ? planView(plan, data.seats, filter) : `<div class="seatmap-scroll">
+        ${picking ? sectionPicker(plan, secs, data.seats, sectionOfNo, mySeatNo, libId)
+    : usePlan() ? planView(viewPlan(), shown, filter, markerSizes(plan)) : `<div class="seatmap-scroll">
           ${zones.map((z) => zoneGrid(z, lib.layout_cols, filter)).join('')}
         </div>`}
-        <p class="muted small center">${usePlan()
-    ? '點選平面圖上的座位查看詳細資訊；用「＋／−」縮放，拖曳或捲動查看其他區域'
-    : '點選座位查看詳細資訊與可執行的操作'}</p>
+        <p class="muted small center">${picking
+    ? '點選區域卡片或總覽圖上的區域，進入該區的座位平面圖'
+    : usePlan()
+      ? '點選平面圖上的座位查看詳細資訊；用「＋／−」縮放，拖曳或捲動查看'
+      : '點選座位查看詳細資訊與可執行的操作'}</p>
       </section>`;
 
     el.querySelectorAll('[data-seat]').forEach((b) => b.addEventListener('click', () => openSeat(Number(b.dataset.seat))));
@@ -149,8 +201,12 @@ export async function mount(el, { state, params }) {
     el.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
       filter = b.dataset.filter;
       // 網址同步篩選條件，重新整理或分享連結時保持一致
-      history.replaceState(null, '', `#/libraries/${libId}${filter === 'all' ? '' : '?filter=' + filter}`);
+      history.replaceState(null, '', pageHash());
       draw();
+    }));
+    el.querySelectorAll('[data-section]').forEach((b) => b.addEventListener('click', (e) => {
+      e.preventDefault();
+      goSection(b.dataset.section || null);
     }));
     const input = el.querySelector('#seatSearch');
     input.addEventListener('input', () => { searchText = input.value; });
@@ -172,7 +228,7 @@ export async function mount(el, { state, params }) {
       enableDragPan(sc);
       if (zoom === null) {
         applyZoom(defaultZoom(sc.clientWidth), { keepCenter: false });
-        if (centerOnMine && cur?.library_id === libId) scrollToSeat(cur.seat_id, 'auto');
+        if (centerOnMine && mineHere) scrollToSeat(cur.seat_id, 'auto');
       } else {
         applyZoom(zoom, { keepCenter: false });
         if (keepScroll) [sc.scrollLeft, sc.scrollTop] = keepScroll;
@@ -190,8 +246,10 @@ export async function mount(el, { state, params }) {
   function searchSeat(raw) {
     searchText = raw;
     const no = normalizeSeatNo(raw);
-    const msgEl = el.querySelector('#seatSearchMsg');
-    const say = (text, tone = '') => { searchMsg = text; msgEl.textContent = text; msgEl.className = `seat-search-msg ${tone ? 'tone-text-' + tone : ''}`; };
+    const say = (text, tone = '') => {
+      searchMsg = text;
+      const msgEl = el.querySelector('#seatSearchMsg');   // 切換分區會重畫，每次重新取得
+      msgEl.textContent = text; msgEl.className = `seat-search-msg ${tone ? 'tone-text-' + tone : ''}`; };
     if (!no) { say('請輸入座位編號', 'critical'); el.querySelector('#seatSearch').focus(); return; }
     const seat = data.seats.find((s) => normalizeSeatNo(s.seat_no) === no);
     if (!seat) {
@@ -201,7 +259,9 @@ export async function mount(el, { state, params }) {
       el.querySelector('#seatSearch').focus();
       return;
     }
-    say(`已找到 ${seat.seat_no} 號座位（${STATUS[seat.status].label}${seat.zone ? '・' + seat.zone : ''}）`);
+    const secId = sectionOfNo(seat.seat_no);
+    if (sections().length && secId && secId !== sectionId) goSection(secId, { scroll: false });   // 座位在別區：先切到該區
+    say(`已找到 ${seat.seat_no} 號座位（${secId ? secId + ' 區・' : ''}${STATUS[seat.status].label}${seat.zone ? '・' + seat.zone : ''}）`);
     if (usePlan() && zoom < 1) applyZoom(1);
     const btn = el.querySelector(`[data-seat="${seat.seat_id}"]`);
     if (btn) {
@@ -216,12 +276,14 @@ export async function mount(el, { state, params }) {
   // ---------------------------------------------------------------- 平面圖縮放
   function fitZoom() {
     const sc = el.querySelector('#planScroll');
-    return Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], (sc.clientWidth - 4) / plan.width));
+    return Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], (sc.clientWidth - 4) / viewPlan().width));
   }
-  // 桌機：符合寬度；手機：100%（標記約 20px，手指好點），再用捲動查看
+  // 放得下時放大到符合寬度（最多 200%）；整館圖在桌機上縮小到符合寬度；
+  // 手機至少 100%（標記約 20px，手指好點），超出的部分用捲動查看
   function defaultZoom(width) {
-    const fit = (width - 4) / plan.width;
-    return fit >= 0.5 ? Math.min(fit, 1) : 1;
+    const fit = (width - 4) / viewPlan().width;
+    if (fit >= 1) return Math.min(fit, ZOOMS[ZOOMS.length - 1]);
+    return width >= 700 && fit >= 0.5 ? fit : 1;
   }
   function applyZoom(z, { keepCenter = true } = {}) {
     const sc = el.querySelector('#planScroll');
@@ -231,8 +293,9 @@ export async function mount(el, { state, params }) {
     const cx = (sc.scrollLeft + sc.clientWidth / 2) / old;
     const cy = (sc.scrollTop + sc.clientHeight / 2) / old;
     zoom = z;
-    box.style.width = `${plan.width * z}px`;
-    box.style.height = `${plan.height * z}px`;
+    const vp = viewPlan();
+    box.style.width = `${vp.width * z}px`;
+    box.style.height = `${vp.height * z}px`;
     box.style.setProperty('--z', z);
     box.classList.toggle('show-no', z >= 0.95);   // 縮小時只看顏色，放大才顯示編號
     if (keepCenter) {
@@ -392,9 +455,9 @@ function nextZoom(z, dir) {
   return [...ZOOMS].reverse().find((v) => v < z - 0.001) ?? ZOOMS[0];
 }
 
-function planView(p, seats, filter) {
+// sizes：座位標記大小，一律用整館座位算（分區圖只是平移，相鄰距離不變）
+function planView(p, seats, filter, sizes = markerSizes(p)) {
   const pos = new Map(p.seats.map((s) => [s.no, s]));
-  const sizes = markerSizes(p);
   const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
   const markers = seats.map((s) => {
     const c = pos.get(s.seat_no);
@@ -439,12 +502,84 @@ function schematicSvg(p) {
     : rect(t, 'sv-table', 3))).join('');
   const labels = (sc.labels || []).map((l) => text(l.x, l.y, l.text, { size: l.size || 18, cls: `sv-label${l.kind ? ' sv-label-' + l.kind : ''}` })).join('');
 
+  // 分區圖沒有外牆輪廓，改用 floors（各切塊的範圍）當地板：先畫所有切塊的粗框線，再把地板蓋上去，
+  // 相鄰切塊之間的接縫就被蓋掉，只留下整體外框（例如 L 形）
+  const floor = sc.outline
+    ? `<polygon class="sv-floor" points="${pts(sc.outline)}"/>`
+    : (sc.floors || []).map((f) => rect(f, 'sv-block-line', 0)).join('')
+      + (sc.floors || []).map((f) => rect(f, 'sv-floor', 0)).join('');
+  const outline = sc.outline ? `<polygon class="sv-outline" points="${pts(sc.outline)}"/>` : '';
   return `<svg class="schematic" viewBox="0 0 ${p.width} ${p.height}" role="img" aria-label="${esc(p.title)}座位示意圖">
-    <polygon class="sv-floor" points="${pts(sc.outline)}"/>
+    ${floor}
     ${areas}${rooms}${shelves}${tables}
-    <polygon class="sv-outline" points="${pts(sc.outline)}"/>
+    ${outline}
     ${labels}
   </svg>`;
+}
+
+// ---------------------------------------------------------------- 分區
+function sectionCounts(sec, seats, sectionOfNo) {
+  const list = seats.filter((s) => sectionOfNo(s.seat_no) === sec.id);
+  return { total: list.length, available: list.filter((s) => s.status === 'available').length };
+}
+
+// 選擇區域：總覽圖（可點選區域）＋區域卡片
+function sectionPicker(p, secs, seats, sectionOfNo, mySeatNo, libId) {
+  const mySec = mySeatNo ? sectionOfNo(mySeatNo) : null;
+  const statusOf = new Map(seats.map((s) => [s.seat_no, s.status]));
+  // 總覽圖上的座位只是小圓點（不能點），讓人看出哪一區比較空
+  const dots = p.seats.map((s) => `<circle class="ov-seat ov-${STATUS[statusOf.get(s.no)]?.cls || 'occupied'}" cx="${s.x}" cy="${s.y}" r="7"/>`).join('');
+  const regions = secs.map((sec) => {
+    const c = sectionCounts(sec, seats, sectionOfNo);
+    const big = sec.regions.reduce((a, r) => ((r[2] - r[0]) * (r[3] - r[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? r : a));
+    const cx = (big[0] + big[2]) / 2;
+    const cy = (big[1] + big[3]) / 2;
+    return `<a class="ov-region sec-${sec.color}" href="#/libraries/${libId}?section=${sec.id}" data-section="${sec.id}"
+        aria-label="${sec.id} 區 ${esc(sec.name)}，空位 ${c.available} ／ ${c.total}">
+      ${sec.regions.map(([x0, y0, x1, y1]) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="8"/>`).join('')}
+      <g class="ov-tag" transform="translate(${cx} ${cy})">
+        <circle r="44"/><text dominant-baseline="central" text-anchor="middle">${sec.id}</text>
+      </g>
+    </a>`;
+  }).join('');
+  const cards = secs.map((sec) => {
+    const c = sectionCounts(sec, seats, sectionOfNo);
+    const pctAvail = c.total ? Math.round((c.available / c.total) * 100) : 0;
+    return `<a class="section-card sec-${sec.color}" href="#/libraries/${libId}?section=${sec.id}" data-section="${sec.id}">
+      <span class="sec-badge" aria-hidden="true">${sec.id}</span>
+      <span class="sec-body">
+        <strong>${sec.id} 區・${esc(sec.name)}</strong>
+        <span class="small muted">${esc(sec.desc)}</span>
+        <span class="sec-meter" aria-hidden="true"><i style="width:${pctAvail}%"></i></span>
+        <span class="small"><b class="num">${c.available}</b> 空位 ／ ${c.total} 席${mySec === sec.id ? ' <span class="pill tone-info">你的座位在這區</span>' : ''}</span>
+      </span>
+    </a>`;
+  }).join('');
+  return `
+    <div class="section-picker">
+      <div class="section-cards">${cards}</div>
+      <div class="overview">
+        <div class="overview-map plan is-schematic" style="aspect-ratio:${p.width} / ${p.height}">
+          ${schematicSvg(p)}
+          <svg class="overview-layer" viewBox="0 0 ${p.width} ${p.height}" aria-label="${esc(p.title)}分區總覽">${dots}${regions}</svg>
+        </div>
+      </div>
+    </div>`;
+}
+
+// 分區圖上方的區域切換列
+function sectionNav(secs, sec, seats, sectionOfNo) {
+  return `<nav class="section-nav" aria-label="切換區域">
+    <button type="button" class="btn btn-sm btn-ghost" data-section="">← 所有區域</button>
+    <div class="section-tabs">
+      ${secs.map((s) => {
+    const c = sectionCounts(s, seats, sectionOfNo);
+    const on = s.id === sec.id;
+    return `<button type="button" class="section-tab sec-${s.color}${on ? ' active' : ''}" data-section="${s.id}" ${on ? 'aria-current="true"' : ''}>
+          <span class="sec-badge" aria-hidden="true">${s.id}</span>${esc(s.name)}<small>${c.available} 空位</small></button>`;
+  }).join('')}
+    </div>
+  </nav>`;
 }
 
 function seatMarker(s, style, filter) {

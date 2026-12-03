@@ -10,7 +10,10 @@
 輸出 frontend/floorplans/<code>.json：
   { "image": "...", "width": 2000, "height": 1404,
     "seats": [ { "no": "1", "zone": "北側靠窗座位", "x": 74, "y": 26, "w": 9, "h": 15 }, ... ],
-    "schematic": { "outline", "rooms", "areas", "shelves", "tables", "labels" } }
+    "schematic": { "outline", "rooms", "areas", "shelves", "tables", "labels" },
+    "sections": [ { "id": "A", "name", "zones", "regions", "width", "height", "seats": [{no,x,y}], "schematic" }, ... ] }
+
+sections 是分區（見 PLANS[code]["sections"]）：前端先讓使用者選區，再顯示該區自己的平面圖。
 
 schematic 是前端畫「簡易示意圖」用的向量資料（座標同原圖像素）：
   - 書架、桌子：依顏色自動擷取（見 SHAPE_COLORS）；相鄰書架再合併成一塊（merge_shelves），讓圖面簡潔
@@ -90,6 +93,60 @@ PLANS = {
             # 服務台範圍內的同色物件不要再當成書架
             "shape_exclude": [(520, 965, 790, 1080), (235, 1075, 420, 1150)],   # 服務台、出入口紅色箭頭
         },
+        # 分區：進入本館先選區域，再看該區的平面圖。
+        # blocks：從原圖切出的範圍 src (x0, y0, x1, y1)，整塊平移到分區圖的 to (x, y)；
+        # 同一塊內的座位、桌子、書架相對位置完全不變，塊與塊之間的空白則可以拿掉（比例不必還原）。
+        # labels 為分區圖上的文字（分區圖座標）。
+        "sections": [
+            {
+                "id": "A", "name": "個人座位區", "color": "purple",
+                "desc": "沿北側窗邊、西側牆邊與中央長桌的單人座位",
+                "zones": ["北側靠窗座位", "西側靠牆座位", "長桌座位區"],
+                "blocks": [
+                    {"src": (8, 8, 1000, 48), "to": (20, 20)},       # 北側靠窗一排
+                    {"src": (8, 48, 52, 480), "to": (20, 60)},       # 西側靠牆一列（接在窗邊排下方，成 L 形）
+                    {"src": (556, 486, 612, 826), "to": (520, 110)},  # 中央長桌
+                ],
+                "labels": [
+                    {"x": 300, "y": 110, "text": "北側靠窗座位"},
+                    {"x": 160, "y": 300, "text": "西側靠牆座位"},
+                    {"x": 548, "y": 482, "text": "長桌座位區"},
+                ],
+            },
+            {
+                "id": "B", "name": "書庫閱覽區", "color": "pink",
+                "desc": "中文、西文書庫之間的閱覽桌與研討室（一）旁座位",
+                "zones": ["中文書庫區（II）閱覽桌", "中文書庫區（I）閱覽桌", "西文書庫區閱覽桌", "研討室（一）旁閱覽桌"],
+                "blocks": [
+                    {"src": (55, 48, 998, 430), "to": (20, 20)},
+                    {"src": (55, 430, 545, 700), "to": (20, 402)},
+                ],
+                "labels": [
+                    {"x": 191, "y": 174, "text": "中文書庫區（II）"},
+                    {"x": 877, "y": 38, "text": "中文書庫區（I）"},
+                    {"x": 180, "y": 384, "text": "西文書庫區"},
+                    {"x": 57, "y": 560, "text": "論文區", "size": 15},
+                ],
+            },
+            {
+                "id": "C", "name": "寧靜閱讀區", "color": "green",
+                "desc": "請保持安靜，適合長時間自習",
+                "zones": ["寧靜閱讀區"],
+                "blocks": [
+                    {"src": (1340, 882, 1720, 1146), "to": (20, 20)},
+                ],
+                "labels": [{"x": 210, "y": 210, "text": "寧靜閱讀區"}],
+            },
+            {
+                "id": "D", "name": "報刊閱覽區", "color": "red",
+                "desc": "現刊及過期報紙區與南側窗邊閱覽桌",
+                "zones": ["現刊報紙區", "南側閱覽桌"],
+                "blocks": [
+                    {"src": (860, 1146, 1720, 1398), "to": (20, 20)},
+                ],
+                "labels": [],
+            },
+        ],
     },
 }
 
@@ -222,6 +279,70 @@ def detect_shapes(img_path, exclude=()):
     return out
 
 
+def build_sections(plan, seats, sch):
+    """依 PLANS[code]["sections"] 切出各區的平面圖（座標為分區圖自己的座標）。"""
+    sections = []
+    zone_of = {}
+    for sec in plan.get("sections", []):
+        for z in sec["zones"]:
+            zone_of[z] = sec["id"]
+
+    def clip(r, src):
+        x0, y0 = max(r["x"], src[0]), max(r["y"], src[1])
+        x1, y1 = min(r["x"] + r["w"], src[2]), min(r["y"] + r["h"], src[3])
+        return (x0, y0, x1, y1) if x1 - x0 >= 12 and y1 - y0 >= 12 else None
+
+    for sec in plan.get("sections", []):
+        blocks = [(tuple(b["src"]), tuple(b["to"])) for b in sec["blocks"]]
+
+        def move(x, y, src, to):
+            return x - src[0] + to[0], y - src[1] + to[1]
+
+        out_seats = []
+        for st in seats:
+            if zone_of.get(st["zone"]) != sec["id"]:
+                continue
+            blk = next(((src, to) for src, to in blocks if inside((st["x"], st["y"]), src)), None)
+            if blk is None:
+                sys.exit(f"{sec['id']} 區：{st['no']} 號座位 ({st['x']},{st['y']}) 不在任何 block 內")
+            x, y = move(st["x"], st["y"], *blk)
+            out_seats.append({"no": st["no"], "x": x, "y": y})
+
+        shapes = {"rooms": [], "shelves": [], "tables": [], "areas": []}
+        for src, to in blocks:
+            for key in shapes:
+                for r in sch.get(key, []):
+                    cx, cy = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+                    # 桌子、書架以中心點判斷歸屬；房間、底色區域則裁切到範圍內
+                    if key in ("shelves", "tables") and not inside((cx, cy), src):
+                        continue
+                    c = clip(r, src)
+                    if not c:
+                        continue
+                    x0, y0 = move(c[0], c[1], src, to)
+                    item = {k: v for k, v in r.items() if k not in ("x", "y", "w", "h", "path", "label_at")}
+                    item.update({"x": x0, "y": y0, "w": c[2] - c[0], "h": c[3] - c[1]})
+                    if key == "rooms" and (c[2] - c[0] < 90 or c[3] - c[1] < 40):
+                        item.pop("label", None)          # 被裁得太小的房間不放文字
+                    shapes[key].append(item)
+        floors = [{"x": to[0], "y": to[1], "w": src[2] - src[0], "h": src[3] - src[1]} for src, to in blocks]
+        width = max(f["x"] + f["w"] for f in floors) + 20
+        height = max(f["y"] + f["h"] for f in floors) + 20
+        sections.append({
+            "id": sec["id"], "name": sec["name"], "desc": sec["desc"], "color": sec["color"],
+            "zones": sec["zones"],
+            # 總覽圖上可點選的範圍（原圖座標）
+            "regions": [list(src) for src, _ in blocks],
+            "width": width, "height": height,
+            "seats": out_seats,
+            "schematic": {"floors": floors, **shapes, "labels": sec.get("labels", [])},
+        })
+    missing = [st["no"] for st in seats if st["zone"] not in zone_of]
+    if plan.get("sections") and missing:
+        sys.exit(f"這些座位沒有分區：{missing}")
+    return sections
+
+
 def inside(pt, rect):
     x, y = pt
     return rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
@@ -283,6 +404,8 @@ def build(code, preview=None):
     }
     if sch:
         out["schematic"] = sch
+        if plan.get("sections"):
+            out["sections"] = build_sections(plan, seats, sch)
     dest = FLOORPLAN_DIR / f"{code}.json"
     dest.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"{dest.relative_to(ROOT)}：{len(seats)} 個座位")
@@ -290,6 +413,8 @@ def build(code, preview=None):
         print(f"  {z}: {sum(1 for s in seats if s['zone'] == z)}")
     if sch:
         print("  示意圖：", {k: len(sch[k]) for k in ("shelves", "tables", "rooms")})
+        for sec in out.get("sections", []):
+            print(f"  {sec['id']} {sec['name']}：{len(sec['seats'])} 個座位，{sec['width']}x{sec['height']}")
 
     if preview:
         from PIL import Image, ImageDraw
