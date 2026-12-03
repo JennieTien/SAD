@@ -393,7 +393,7 @@ def test_report_missing_session(client, users):
 def test_libraries_are_isolated(client, users, conn):
     libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
     assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商院圖書館", "法學院圖書館", "綜院圖書館"]
-    expected = {"中正圖書館": (48, 12, 9), "達賢圖書館": (36, 7, 6), "商院圖書館": (30, 5, 4),
+    expected = {"中正圖書館": (48, 12, 9), "達賢圖書館": (36, 7, 6), "商院圖書館": (233, 39, 31),
                 "法學院圖書館": (24, 6, 3), "綜院圖書館": (24, 8, 2)}
     all_ids = set()
     for l in libs:
@@ -456,7 +456,7 @@ def test_profile_masks_student_no(client, users):
 def test_statistics(client, users):
     data = client.get("/api/admin/statistics", headers=users["admin"]).json()
     t = data["totals"]
-    assert t["seats"] == 162 and t["available"] == 38
+    assert t["seats"] == 365 and t["available"] == 72   # 商院依平面圖 233 席
     assert len(data["daily_sits"]) == 7 and len(data["libraries"]) == 5
     assert t["reports_total"] >= t["reports_established"] >= 0
     assert t["violations_total"] > 0

@@ -7,7 +7,9 @@
 - 即時更新：Server-Sent Events，另有每 20 秒定時同步作為備援
 - 排程：後端背景工作每 5 秒檢查一次逾時座位，不依賴使用者開啟網頁
 
-> 座位數量與座位排列為企畫書示範資料，**不代表各館實際座位數與平面配置**。
+> **商院圖書館**的座位圖依實際平面配置圖繪製（233 個座位，可點選）；其他四館的座位數量與排列仍為企畫書示範資料，**不代表實際座位數與平面配置**。
+>
+> ⚠️ 從舊版更新後請執行一次 `python -m app.seed --reset`：商院座位從 30 個改為依平面圖的 233 個，舊資料庫的座位對不上平面圖時，座位頁會自動改用方格圖並提示重建。
 
 ---
 
@@ -58,6 +60,15 @@ python -m pytest -v
 
 目前結果：**49 項全部通過**，涵蓋驗收測試 T1～T10 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
+### 手機測試
+
+電腦與手機連同一個 Wi-Fi，以 `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000` 啟動，手機開啟 `http://<電腦 IP>:8000`。
+
+- **掃描入座**（導覽列）：http 環境下瀏覽器不允許即時相機，請用「拍照辨識」；部署到 HTTPS 後即可直接開相機掃描。也可以直接用手機內建相機掃描 QR Code。
+- **加到主畫面**：iPhone Safari → 分享 → 加入主畫面；Android Chrome → 選單 → 加到主畫面。
+
+前端自動走查：見 [tools/frontend_check.py](tools/frontend_check.py) 開頭的說明。
+
 ---
 
 ## 課堂展示流程（約 5 分鐘）
@@ -94,13 +105,21 @@ backend/
   tests/             pytest 驗收測試
 frontend/
   index.html
+  manifest.json      PWA 設定（可加到手機主畫面）
+  floorplans/        實際平面圖：commerce.png（原圖）、.webp（網頁用）、.json（座位位置）
+  icons/             PWA 圖示（make_icons.py 產生）
+  vendor/jsQR.js     QR Code 解碼（Apache-2.0，給沒有 BarcodeDetector 的瀏覽器）
   css/style.css
-  js/app.js          路由、導覽列、即時更新
+  js/app.js          路由、導覽列、即時更新、深色模式切換
   js/api.js          API 呼叫
   js/actions.js      入座／暫離／回座／離座／檢舉操作
-  js/views/          login, dashboard, library, qr, profile, admin
+  js/views/          login, dashboard, library, qr, scan（相機掃描）, profile, admin
+tools/
+  frontend_check.py  前端自動走查與無障礙檢查（Playwright + Edge）
+  extract_floorplan.py  從平面圖自動擷取座位位置（Pillow + SciPy）
 docs/
   ARCHITECTURE.md    架構、資料庫設計、核心規則保護方式
+  FRONTEND.md        學生端前端：測試案例表、錯誤訊息、Use Case、畫面流程、UI 設計說明
   TEAM.md            三人分工細節、時程、Git 流程
   TESTING.md         測試文件
 ```
@@ -205,7 +224,7 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 | 項目 | 狀態 |
 |---|---|
 | 政大 SSO 串接 | **未實作**。已預留 `users.auth_provider` 欄位與 `/api/auth/sso/nccu` 端點（目前回傳 501）。 |
-| 各館實際平面圖 | 未取得，使用示範格狀排列。座位位置存在 `seat.pos_row/pos_col/zone`，可直接修改。 |
+| 各館實際平面圖 | 商院已依平面圖建立（`frontend/floorplans/commerce.*`）。其他四館取得平面圖後，用 `tools/extract_floorplan.py` 擷取座位並加入 `seed.FLOORPLAN_LIBRARIES`，見 [docs/FRONTEND.md](docs/FRONTEND.md#35-平面圖座位圖商院)。 |
 | 簡訊／Email 通知 | 未實作，原型階段只有站內通知與即時更新。 |
 | QR Code 圖片產生 | 館員後台可顯示 QR Code，使用 cdnjs 的 `qrcode-generator`，**需要網路**；離線時改顯示連結。 |
 | PostgreSQL | 未實作，目前使用 SQLite。 |

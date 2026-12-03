@@ -1,4 +1,6 @@
 // 圖書館座位頁：館別切換、座位統計、座位配置圖、座位詳細資訊與操作。
+// 有實際平面圖的館（frontend/floorplans/<code>.json）預設以平面圖顯示，座位疊在平面圖的椅子上；
+// 沒有平面圖或資料對不上時使用方格座位圖。
 import { get } from '../api.js';
 import { esc, STATUS, statusBadge, countdown, elapsed, fmtTime, openModal } from '../ui.js';
 import { sitDown, goAway, returnSeat, leaveSeat, reportSeat } from '../actions.js';
@@ -11,14 +13,26 @@ export async function mount(el, { state, params }) {
   state.lastLibraryId = libId;
 
   let data = null;
-  let filter = 'all';
+  // 首頁「一鍵前往空位」會帶 ?filter=available
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  let filter = ['all', 'available', 'reportable'].includes(q.get('filter')) ? q.get('filter') : 'all';
   let modal = null;
   let openSeatId = null;
+  let searchText = '';
+  let searchMsg = '';
+  let plan = null;          // 目前館別的平面圖資料（false = 沒有平面圖）
+  let planIssue = '';       // 平面圖與資料庫座位對不上時的說明
+  let zoom = null;          // 平面圖縮放比例；null = 尚未依畫面寬度決定
+  let centerOnMine = true;  // 第一次顯示平面圖時捲到自己的座位
 
   async function load() {
     const [seatsRes, libsRes] = await Promise.all([get(`/libraries/${libId}/seats`), get('/libraries')]);
     data = seatsRes;
     libs = libsRes.libraries;
+    if (plan === null) {
+      plan = (await loadFloorplan(data.library.code)) || false;
+      planIssue = plan ? checkPlan(plan, data.seats) : '';
+    }
     draw();
     if (modal && openSeatId) {
       const seat = data.seats.find((s) => s.seat_id === openSeatId);
@@ -26,7 +40,25 @@ export async function mount(el, { state, params }) {
     }
   }
 
+  // 即時更新會整頁重畫；記住目前焦點所在的元件，重畫後放回去，鍵盤使用者才不會被丟回頁首
+  function focusKey() {
+    const a = document.activeElement;
+    if (!a || !el.contains(a)) return null;
+    if (a.id) return { sel: `#${a.id}`, caret: a.selectionStart ?? null };
+    if (a.dataset.filter) return { sel: `[data-filter="${a.dataset.filter}"]` };
+    if (a.dataset.seat) return { sel: `[data-seat="${a.dataset.seat}"]` };
+    if (a.dataset.view) return { sel: `[data-view="${a.dataset.view}"]` };
+    if (a.dataset.zoom) return { sel: `[data-zoom="${a.dataset.zoom}"]` };
+    return null;
+  }
+
+  const usePlan = () => !!plan && !planIssue && viewMode() === 'plan';
+
   function draw() {
+    const fk = focusKey();
+    // 即時更新整頁重畫時保留平面圖的捲動位置
+    const oldScroll = el.querySelector('#planScroll');
+    const keepScroll = oldScroll ? [oldScroll.scrollLeft, oldScroll.scrollTop] : null;
     const lib = data.library;
     const me = state.me;
     document.title = `${lib.name}｜政大圖書館座位共享系統`;
@@ -52,7 +84,9 @@ export async function mount(el, { state, params }) {
       <section class="page-head compact">
         <div>
           <h1>${esc(lib.name)}</h1>
-          <p class="muted small">座位圖為示範排列，非館內實際平面配置。</p>
+          <p class="muted small">${plan && !planIssue
+    ? `座位圖依「${esc(plan.title)}平面配置圖」繪製，共 ${plan.seats.length} 個座位。`
+    : '座位圖為示範排列，非館內實際平面配置。'}</p>
         </div>
       </section>
 
@@ -76,19 +110,150 @@ export async function mount(el, { state, params }) {
             <span><i class="dot st-bg-flagged"></i>待回座</span>
             <span><i class="dot dot-mine"></i>我的座位</span>
           </div>
-          <div class="chips" role="group" aria-label="篩選">
+          <div class="chips" role="group" aria-label="篩選座位">
             ${chip('all', '全部')}${chip('available', `只看空位`)}${chip('reportable', `可檢舉（${overdueCount}）`)}
           </div>
         </div>
-        <div class="seatmap-scroll">
+        <form class="seat-search" id="seatSearchForm" role="search" aria-label="搜尋座位">
+          <label class="sr-only" for="seatSearch">輸入座位編號</label>
+          <input id="seatSearch" name="q" inputmode="numeric" autocomplete="off" enterkeyhint="search"
+            placeholder="輸入座位編號，例如 12" value="${esc(searchText)}" aria-describedby="seatSearchMsg">
+          <button class="btn btn-ghost" type="submit">找座位</button>
+        </form>
+        <p class="seat-search-msg" id="seatSearchMsg" role="status" aria-live="polite">${esc(searchMsg)}</p>
+        ${planIssue ? `<p class="note small">${esc(planIssue)}</p>` : ''}
+        ${plan && !planIssue ? `
+        <div class="plan-bar">
+          <div class="seg-toggle" role="group" aria-label="座位圖顯示方式">
+            <button type="button" class="seg-btn${usePlan() ? ' active' : ''}" data-view="plan" aria-pressed="${usePlan()}">平面圖</button>
+            <button type="button" class="seg-btn${usePlan() ? '' : ' active'}" data-view="grid" aria-pressed="${!usePlan()}">列表</button>
+          </div>
+          ${usePlan() ? `<div class="zoom-ctl" role="group" aria-label="縮放平面圖">
+            <button type="button" class="icon-btn" data-zoom="out" aria-label="縮小">−</button>
+            <span class="zoom-label num" id="zoomLabel"></span>
+            <button type="button" class="icon-btn" data-zoom="in" aria-label="放大">＋</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-zoom="fit">全圖</button>
+            ${cur?.library_id === libId ? '<button type="button" class="btn btn-sm btn-ghost" data-zoom="mine">我的座位</button>' : ''}
+          </div>` : ''}
+        </div>` : ''}
+        ${usePlan() ? planView(plan, data.seats, filter) : `<div class="seatmap-scroll">
           ${zones.map((z) => zoneGrid(z, lib.layout_cols, filter)).join('')}
-        </div>
-        <p class="muted small center">點選座位查看詳細資訊與可執行的操作</p>
+        </div>`}
+        <p class="muted small center">${usePlan()
+    ? '點選平面圖上的座位查看詳細資訊；用「＋／−」縮放，拖曳或捲動查看其他區域'
+    : '點選座位查看詳細資訊與可執行的操作'}</p>
       </section>`;
 
     el.querySelectorAll('[data-seat]').forEach((b) => b.addEventListener('click', () => openSeat(Number(b.dataset.seat))));
     el.querySelectorAll('[data-open-seat]').forEach((b) => b.addEventListener('click', () => openSeat(Number(b.dataset.openSeat))));
-    el.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.filter; draw(); }));
+    el.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+      filter = b.dataset.filter;
+      // 網址同步篩選條件，重新整理或分享連結時保持一致
+      history.replaceState(null, '', `#/libraries/${libId}${filter === 'all' ? '' : '?filter=' + filter}`);
+      draw();
+    }));
+    const input = el.querySelector('#seatSearch');
+    input.addEventListener('input', () => { searchText = input.value; });
+    el.querySelector('#seatSearchForm').addEventListener('submit', (e) => { e.preventDefault(); searchSeat(input.value); });
+    el.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+      setViewMode(b.dataset.view);
+      draw();
+    }));
+    el.querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
+      const z = b.dataset.zoom;
+      if (z === 'in') applyZoom(nextZoom(zoom, +1));
+      if (z === 'out') applyZoom(nextZoom(zoom, -1));
+      if (z === 'fit') applyZoom(fitZoom());
+      if (z === 'mine') { applyZoom(Math.max(zoom, 1)); scrollToSeat(cur.seat_id); }
+    }));
+
+    if (usePlan()) {
+      const sc = el.querySelector('#planScroll');
+      enableDragPan(sc);
+      if (zoom === null) {
+        applyZoom(defaultZoom(sc.clientWidth), { keepCenter: false });
+        if (centerOnMine && cur?.library_id === libId) scrollToSeat(cur.seat_id, 'auto');
+      } else {
+        applyZoom(zoom, { keepCenter: false });
+        if (keepScroll) [sc.scrollLeft, sc.scrollTop] = keepScroll;
+      }
+      centerOnMine = false;
+    }
+
+    if (fk && !modal) {
+      const target = el.querySelector(fk.sel);
+      target?.focus({ preventScroll: true });
+      if (target && fk.caret != null && target.setSelectionRange) target.setSelectionRange(fk.caret, fk.caret);
+    }
+  }
+
+  function searchSeat(raw) {
+    searchText = raw;
+    const no = normalizeSeatNo(raw);
+    const msgEl = el.querySelector('#seatSearchMsg');
+    const say = (text, tone = '') => { searchMsg = text; msgEl.textContent = text; msgEl.className = `seat-search-msg ${tone ? 'tone-text-' + tone : ''}`; };
+    if (!no) { say('請輸入座位編號', 'critical'); el.querySelector('#seatSearch').focus(); return; }
+    const seat = data.seats.find((s) => normalizeSeatNo(s.seat_no) === no);
+    if (!seat) {
+      const nums = data.seats.map((s) => Number(s.seat_no)).filter(Number.isFinite);
+      const range = nums.length ? `（本館座位編號 ${Math.min(...nums)}～${Math.max(...nums)}）` : '';
+      say(`${data.library.name}沒有「${raw.trim()}」號座位${range}`, 'critical');
+      el.querySelector('#seatSearch').focus();
+      return;
+    }
+    say(`已找到 ${seat.seat_no} 號座位（${STATUS[seat.status].label}${seat.zone ? '・' + seat.zone : ''}）`);
+    if (usePlan() && zoom < 1) applyZoom(1);
+    const btn = el.querySelector(`[data-seat="${seat.seat_id}"]`);
+    if (btn) {
+      btn.scrollIntoView({ block: 'center', inline: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      btn.classList.add('found');
+      setTimeout(() => el.querySelector(`[data-seat="${seat.seat_id}"]`)?.classList.remove('found'), 2400);
+      btn.focus({ preventScroll: true });
+    }
+    openSeat(seat.seat_id);
+  }
+
+  // ---------------------------------------------------------------- 平面圖縮放
+  function fitZoom() {
+    const sc = el.querySelector('#planScroll');
+    return Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], (sc.clientWidth - 4) / plan.width));
+  }
+  // 桌機：符合寬度；手機：放大到座位可以點選（0.8），再用捲動查看
+  function defaultZoom(width) {
+    const fit = (width - 4) / plan.width;
+    return fit >= 0.5 ? Math.min(fit, 1) : 0.8;
+  }
+  function applyZoom(z, { keepCenter = true } = {}) {
+    const sc = el.querySelector('#planScroll');
+    const box = sc?.querySelector('.plan');
+    if (!box) return;
+    const old = zoom || z;
+    const cx = (sc.scrollLeft + sc.clientWidth / 2) / old;
+    const cy = (sc.scrollTop + sc.clientHeight / 2) / old;
+    zoom = z;
+    box.style.width = `${plan.width * z}px`;
+    box.style.height = `${plan.height * z}px`;
+    box.style.setProperty('--z', z);
+    box.classList.toggle('show-no', z >= 0.75);
+    if (keepCenter) {
+      sc.scrollLeft = cx * z - sc.clientWidth / 2;
+      sc.scrollTop = cy * z - sc.clientHeight / 2;
+    }
+    const label = el.querySelector('#zoomLabel');
+    if (label) label.textContent = `${Math.round(z * 100)}%`;
+    el.querySelector('[data-zoom="in"]')?.toggleAttribute('disabled', z >= ZOOMS[ZOOMS.length - 1] - 0.001);
+    el.querySelector('[data-zoom="out"]')?.toggleAttribute('disabled', z <= ZOOMS[0] + 0.001);
+  }
+  function scrollToSeat(seatId, behavior = 'smooth') {
+    const sc = el.querySelector('#planScroll');
+    const btn = el.querySelector(`[data-seat="${seatId}"]`);
+    if (!sc || !btn) return;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    sc.scrollTo({
+      left: btn.offsetLeft + btn.offsetWidth / 2 - sc.clientWidth / 2,
+      top: btn.offsetTop + btn.offsetHeight / 2 - sc.clientHeight / 2,
+      behavior: reduce ? 'auto' : behavior,
+    });
   }
 
   function chip(key, label) {
@@ -181,9 +346,102 @@ export async function mount(el, { state, params }) {
   };
 }
 
+// ---------------------------------------------------------------- 平面圖
+const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.25, 1.6, 2];
+const MARKER = 18;  // 座位標記大小（原圖像素）：比椅子略大方便點選，又不會蓋到相鄰椅子（相鄰約 21px）
+const planCache = new Map();
+
+export function loadFloorplan(code) {
+  if (!code) return Promise.resolve(null);
+  if (!planCache.has(code)) {
+    planCache.set(code, fetch(`/floorplans/${encodeURIComponent(code)}.json`)
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  }
+  return planCache.get(code);
+}
+
+// 平面圖與資料庫座位必須一一對應；對不上（通常是還沒重建示範資料）時改用方格圖並提示
+function checkPlan(p, seats) {
+  const planNos = new Set(p.seats.map((s) => s.no));
+  const missing = seats.filter((s) => !planNos.has(s.seat_no)).length;
+  if (missing || seats.length !== p.seats.length) {
+    return `平面圖有 ${p.seats.length} 個座位，但目前資料庫有 ${seats.length} 個，暫時以方格圖顯示。`
+      + '請在 backend 執行「python -m app.seed --reset」重建示範資料。';
+  }
+  return '';
+}
+
+function nextZoom(z, dir) {
+  if (dir > 0) return ZOOMS.find((v) => v > z + 0.001) ?? ZOOMS[ZOOMS.length - 1];
+  return [...ZOOMS].reverse().find((v) => v < z - 0.001) ?? ZOOMS[0];
+}
+
+function planView(p, seats, filter) {
+  const pos = new Map(p.seats.map((s) => [s.no, s]));
+  const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
+  const markers = seats.map((s) => {
+    const c = pos.get(s.seat_no);
+    const style = `left:${pct(c.x - MARKER / 2, p.width)};top:${pct(c.y - MARKER / 2, p.height)};`
+      + `width:${pct(MARKER, p.width)};height:${pct(MARKER, p.height)}`;
+    return seatMarker(s, style, filter);
+  }).join('');
+  return `
+    <div class="plan-scroll" id="planScroll">
+      <div class="plan" style="width:${p.width}px;height:${p.height}px">
+        <img src="${esc(p.image)}" alt="${esc(p.title)}平面配置圖" width="${p.width}" height="${p.height}" draggable="false">
+        ${markers}
+      </div>
+    </div>`;
+}
+
+function seatMarker(s, style, filter) {
+  const meta = STATUS[s.status];
+  const dim = (filter === 'available' && s.status !== 'available') || (filter === 'reportable' && !s.can_report);
+  const aria = `${s.seat_no} 號座位，${s.zone ? s.zone + '，' : ''}${meta.label}${s.is_overdue ? '，已超過暫離時間' : ''}`
+    + `${s.report_count ? `，${s.report_count} 人檢舉` : ''}${s.is_mine ? '，你的座位' : ''}`;
+  return `<button type="button" class="pseat st-${meta.cls}${s.is_mine ? ' mine' : ''}${s.is_overdue ? ' overdue' : ''}${dim ? ' dim' : ''}"
+    style="${style}" data-seat="${s.seat_id}" aria-label="${esc(aria)}" title="${esc(aria)}"><span aria-hidden="true">${esc(s.seat_no)}</span></button>`;
+}
+
+// 滑鼠拖曳平移（觸控裝置本來就能用手指捲動）。每次重畫都是新的元素，事件掛在元素本身，不會累積。
+function enableDragPan(sc) {
+  let start = null;
+  let moved = false;
+  sc.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    start = { x: e.clientX, y: e.clientY, l: sc.scrollLeft, t: sc.scrollTop, id: e.pointerId };
+    moved = false;
+  });
+  sc.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    if (!moved) { moved = true; sc.setPointerCapture?.(start.id); sc.classList.add('dragging'); }
+    sc.scrollLeft = start.l - dx;
+    sc.scrollTop = start.t - dy;
+  });
+  const end = () => { start = null; sc.classList.remove('dragging'); };
+  sc.addEventListener('pointerup', end);
+  sc.addEventListener('pointercancel', end);
+  // 拖曳結束時不要觸發座位的點擊
+  sc.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+}
+
+const VIEW_KEY = 'seatView';
+function viewMode() { try { return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'plan'; } catch { return 'plan'; } }
+function setViewMode(v) { try { localStorage.setItem(VIEW_KEY, v); } catch { /* 無痕模式 */ } }
+
 function statTile(label, value, status, sub = '') {
   return `<div class="stat-tile"><span class="stat-label"><i class="dot st-bg-${status}"></i>${label}</span>
     <span class="stat-value num">${value}</span>${sub ? `<span class="stat-sub">${sub}</span>` : '<span class="stat-sub">&nbsp;</span>'}</div>`;
+}
+
+// 座位編號正規化：去空白與「號」字、全形數字轉半形、去掉前導 0，英文不分大小寫（「０１２號」→「12」）
+export function normalizeSeatNo(v) {
+  const s = String(v ?? '').trim()
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/\s+/g, '').replace(/號$/, '').replace(/^#/, '').toUpperCase();
+  return s.replace(/^0+(?=\d)/, '');
 }
 
 function groupZones(seats) {
@@ -207,7 +465,7 @@ function zoneGrid(zone, cols, filter) {
   const minRow = Math.min(...zone.seats.map((s) => s.pos_row));
   return `
     <div class="zone">
-      <h3 class="zone-title">${esc(zone.name)}</h3>
+      <h2 class="zone-title">${esc(zone.name)}</h2>
       <div class="seat-grid" style="grid-template-columns:${tracks.join(' ')}">
         ${zone.seats.map((s) => seatButton(s, s.pos_row - minRow + 1, colIndex(s.pos_col), filter)).join('')}
       </div>

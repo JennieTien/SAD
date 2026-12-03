@@ -128,6 +128,7 @@ export function errorToast(e) {
 
 // ---------------------------------------------------------------- Modal
 let modalStack = [];
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 export function openModal({ title, body = '', footer = '', wide = false, onClose } = {}) {
   const wrap = document.createElement('div');
@@ -161,7 +162,18 @@ export function openModal({ title, body = '', footer = '', wide = false, onClose
       onClose?.();
     },
   };
-  const onKey = (e) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === api) api.close(); };
+  const onKey = (e) => {
+    if (modalStack[modalStack.length - 1] !== api) return;
+    if (e.key === 'Escape') api.close();
+    // 焦點鎖定：Tab／Shift+Tab 只在視窗內循環，鍵盤使用者不會跑到背景頁面
+    if (e.key === 'Tab') {
+      const items = [...wrap.querySelectorAll(FOCUSABLE)].filter((x) => !x.disabled && x.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !wrap.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !wrap.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+    }
+  };
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('click', (e) => {
     if (e.target === wrap || e.target.closest('[data-close]')) api.close();
@@ -212,6 +224,27 @@ export async function withBusy(btn, fn) {
 
 export function emptyState(text, icon = '○') {
   return `<div class="empty"><div class="empty-icon" aria-hidden="true">${icon}</div><p>${esc(text)}</p></div>`;
+}
+
+// ---------------------------------------------------------------- 淺色／深色模式
+// 使用者選擇存在 localStorage('theme')：'light' | 'dark'；沒有選擇時跟隨系統設定。
+// index.html 的 <head> 有一段同樣邏輯的內嵌程式，在 CSS 套用前就設定好，避免閃爍。
+const THEME_KEY = 'theme';
+export function savedTheme() {
+  try { const v = localStorage.getItem(THEME_KEY); return v === 'light' || v === 'dark' ? v : null; } catch { return null; }
+}
+export function effectiveTheme() {
+  return savedTheme() || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+}
+export function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem(THEME_KEY, theme); } catch { /* 無痕模式：只在本次有效 */ }
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1a2028' : '#1d4f7c');
+}
+export function toggleTheme() {
+  const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  return next;
 }
 
 export function avatar(name, size = '') {

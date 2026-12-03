@@ -1,0 +1,309 @@
+"""前端自動走查（成員 B）：用真的瀏覽器點過學生端新功能，並以 axe-core 檢查無障礙。
+
+axe-core 就是 Lighthouse「Accessibility」分數使用的檢查引擎，這裡要求 serious／critical 等級違規為 0。
+
+需求：本機已安裝 Microsoft Edge（Windows 內建）。不需要 Node.js。
+    python -m venv .venv-fe
+    .venv-fe/Scripts/pip install playwright        # macOS/Linux：.venv-fe/bin/pip
+    # 另開一個終端機，以獨立資料庫啟動後端（不影響 backend/data/seats.db）：
+    cd backend && SEAT_DB_PATH=/tmp/fe-check.db python -m uvicorn app.main:app --port 8765
+    # 執行（Windows 請加 PYTHONIOENCODING=utf-8 以免中文亂碼）：
+    .venv-fe/Scripts/python tools/frontend_check.py
+截圖輸出到 tools/shots/（已加入 .gitignore）。axe-core 由 CDN 載入，需要網路。
+可用環境變數 FE_BASE 指定網址、FE_BROWSER=chrome 改用 Chrome。
+"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+BASE = os.environ.get("FE_BASE", "http://127.0.0.1:8765")
+OUT = Path(__file__).resolve().parent / "shots"
+OUT.mkdir(exist_ok=True)
+AXE = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js"
+
+results = []
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("PASS " if ok else "FAIL ") + name + (f"  — {detail}" if detail else ""), flush=True)
+
+def axe(page, label):
+    page.add_script_tag(url=AXE)
+    r = page.evaluate("""async () => {
+      const r = await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','best-practice'] } });
+      return r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length,
+        sample: v.nodes.slice(0,3).map(n => n.target.join(' ') + ' :: ' + (n.failureSummary||'').split('\\n').slice(0,2).join(' ')) }));
+    }""")
+    serious = [v for v in r if v["impact"] in ("serious", "critical")]
+    check(f"axe {label}: 無 serious/critical 違規", not serious, json.dumps(r, ensure_ascii=False)[:1500] if r else "")
+    return r
+
+def login(page, no):
+    page.goto(BASE + "/#/login")
+    page.wait_for_selector(f'.demo-account[data-no="{no}"]')
+    page.click(f'.demo-account[data-no="{no}"]')
+    page.wait_for_function("location.hash !== '#/login'")
+    page.wait_for_selector(".page-head, .profile-head, .tabs, .card")
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(channel=os.environ.get("FE_BROWSER", "msedge"), headless=True)
+    errors = []
+
+    # ---------------- 館員：取得一張真的 QR Code 圖片（之後拿來測拍照辨識）
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    login(page, "admin001")
+    page.goto(BASE + "/#/admin/seats")
+    page.wait_for_selector("[data-qr]")
+    token = page.get_attribute("[data-qr]", "data-qr")
+    page.click("[data-qr]")
+    page.wait_for_selector(".qr-img svg", timeout=15000)
+    page.locator(".qr-img").screenshot(path=str(OUT / "qr.png"))
+    check("館員 QR 圖片產生", (OUT / "qr.png").stat().st_size > 1000, token)
+    ctx.close()
+
+    # ---------------- 學生（手機尺寸）
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append("console: " + m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
+    login(page, "113000001")
+
+    # 首頁推薦空位
+    page.wait_for_selector(".recommend")
+    libs = page.evaluate("fetch('/api/libraries').then(r=>r.json())")["libraries"]
+    cand = [l for l in libs if l["available"] > 0]
+    exp = sorted(enumerate(cand), key=lambda x: (-x[1]["available"] / x[1]["total_seats"], -x[1]["available"], x[0]))[0][1]
+    txt = page.inner_text(".recommend")
+    check("推薦空位與實際空位一致", exp["name"] in txt and f"{exp['available']} / {exp['total_seats']}" in txt, txt.replace("\n", " "))
+    no_h_scroll = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check("首頁 390px 無水平捲動", no_h_scroll)
+    page.screenshot(path=str(OUT / "m-dashboard.png"), full_page=True)
+    axe(page, "首頁")
+
+    page.click(".recommend a.btn")
+    page.wait_for_selector(".seat-grid")
+    check("一鍵前往 → 只看空位", "filter=available" in page.url and page.get_attribute('[data-filter="available"]', "aria-pressed") == "true", page.url)
+    dims = page.evaluate("[...document.querySelectorAll('.seat')].every(s => s.classList.contains('st-available') !== s.classList.contains('dim'))")
+    check("只看空位：非空位全部淡化", dims)
+
+    # 座位搜尋
+    page.fill("#seatSearch", "９９９")
+    page.press("#seatSearch", "Enter")
+    msg = page.inner_text("#seatSearchMsg")
+    check("搜尋不存在編號有提示", "沒有" in msg and not page.query_selector(".modal-backdrop"), msg)
+    page.fill("#seatSearch", "０１２號")
+    page.press("#seatSearch", "Enter")
+    page.wait_for_selector(".modal-backdrop.show")
+    title = page.inner_text(".modal-title")
+    check("搜尋「０１２號」開啟 12 號座位", " 12 號座位" in title, title)
+    page.screenshot(path=str(OUT / "m-search-modal.png"))
+    axe(page, "座位視窗")
+    # 焦點鎖定
+    for _ in range(8):
+        page.keyboard.press("Tab")
+    inside = page.evaluate("!!document.activeElement.closest('.modal')")
+    check("Modal 內 Tab 不會跑出視窗", inside)
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.querySelector('.modal-backdrop')")
+    back = page.evaluate("document.activeElement?.dataset?.seat || document.activeElement?.id")
+    check("關閉視窗後焦點回到座位", bool(back), str(back))
+    page.click('[data-filter="all"]')
+    page.screenshot(path=str(OUT / "m-library.png"), full_page=True)
+    check("座位頁 390px 無水平捲動", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    axe(page, "座位頁")
+
+    # 深色模式
+    page.click("#themeBtn")
+    t1 = page.evaluate("document.documentElement.dataset.theme")
+    page.reload()
+    page.wait_for_selector(".seat-grid")
+    t2 = page.evaluate("document.documentElement.dataset.theme")
+    stored = page.evaluate("localStorage.getItem('theme')")
+    check("深色模式切換並於重新整理後保留", t1 == "dark" and t2 == "dark" and stored == "dark", f"{t1}/{t2}/{stored}")
+    page.screenshot(path=str(OUT / "m-library-dark.png"), full_page=True)
+    axe(page, "座位頁（深色）")
+    page.click("#themeBtn")
+
+    # 掃描頁：拍照辨識（Edge Windows 沒有 BarcodeDetector → 走 jsQR，與 iPhone 相同路徑）
+    page.goto(BASE + "/#/scan")
+    page.wait_for_selector("#photoInput", state="attached")
+    has_bd = page.evaluate("'BarcodeDetector' in window")
+    has_cam_btn = page.query_selector("#camBtn") is not None
+    check("掃描頁顯示相機按鈕（localhost 為安全來源）", has_cam_btn)
+    page.screenshot(path=str(OUT / "m-scan.png"), full_page=True)
+    axe(page, "掃描頁")
+    page.set_input_files("#photoInput", str(OUT / "qr.png"))
+    try:
+        page.wait_for_function(f"location.hash === '#/seat/qr/{token}'", timeout=10000)
+        ok = True
+    except Exception:
+        ok = False
+    check(f"拍照辨識 QR → 導向入座確認（解碼器：{'BarcodeDetector' if has_bd else 'jsQR'}）", ok,
+          page.url + " | " + (page.inner_text("#scanStatus") if page.query_selector("#scanStatus") else ""))
+    page.wait_for_selector(".qr-card, .card.narrow")
+    page.screenshot(path=str(OUT / "m-qr-confirm.png"), full_page=True)
+
+    # 手動輸入：完整網址（別的主機也接受）與錯誤內容
+    page.goto(BASE + "/#/scan")
+    page.wait_for_selector("#manualForm", state="attached")
+    page.click(".manual summary")
+    page.fill("#manualForm input", "hello world!")
+    page.click("#manualForm button")
+    check("手動輸入非座位內容有提示", "不是本系統" in page.inner_text("#scanStatus"))
+    page.fill("#manualForm input", f"https://example.edu/#/seat/qr/{token}")
+    page.click("#manualForm button")
+    page.wait_for_function(f"location.hash === '#/seat/qr/{token}'")
+    check("手動輸入網址 → 導向入座確認", True)
+
+    # 無效 token 頁有「重新掃描」
+    page.goto(BASE + "/#/seat/qr/zz000000000000")
+    page.wait_for_selector("text=QR Code 無效")
+    check("無效 QR 顯示重新掃描", page.query_selector('a[href="#/scan"].btn') is not None)
+
+    # 錯誤碼備用中文訊息（模擬後端回傳非 JSON 的 500）
+    page.route("**/api/me/history", lambda r: r.fulfill(status=500, body="Internal Server Error", content_type="text/plain"))
+    page.goto(BASE + "/#/profile/history")
+    page.wait_for_selector(".error-card")
+    check("500 非 JSON 回應顯示中文訊息", "伺服器發生錯誤" in page.inner_text(".error-card"), page.inner_text(".error-card"))
+    page.unroute("**/api/me/history")
+
+    page.goto(BASE + "/#/profile")
+    page.wait_for_selector(".profile-head")
+    axe(page, "個人檔案")
+
+    # 使用者選單鍵盤操作
+    page.focus("#userMenuBtn")
+    page.keyboard.press("ArrowDown")
+    first = page.evaluate("document.activeElement.textContent.trim()")
+    page.keyboard.press("ArrowDown")
+    second = page.evaluate("document.activeElement.textContent.trim()")
+    page.keyboard.press("Escape")
+    closed = page.evaluate("document.getElementById('userMenu').hidden && document.activeElement.id === 'userMenuBtn'")
+    check("使用者選單可用方向鍵與 Esc 操作", first == "我的個人檔案" and second == "我的座位" and closed, f"{first} → {second}")
+
+    # PWA
+    man = page.evaluate("fetch('/manifest.json').then(r=>r.json())")
+    icons_ok = all(page.evaluate(f"fetch('{i['src']}').then(r=>r.ok)") for i in man["icons"])
+    check("manifest 與圖示可讀取", icons_ok and man["display"] == "standalone")
+
+    # 登入頁
+    ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
+    p2 = ctx2.new_page()
+    p2.goto(BASE + "/#/login")
+    p2.wait_for_selector("#loginForm")
+    axe(p2, "登入頁")
+    p2.screenshot(path=str(OUT / "m-login.png"), full_page=True)
+
+    # 桌機版截圖
+    ctx3 = browser.new_context(viewport={"width": 1366, "height": 900})
+    p3 = ctx3.new_page()
+    p3.on("pageerror", lambda e: errors.append(str(e)))
+    login(p3, "113000002")
+    p3.wait_for_selector(".recommend")
+    p3.screenshot(path=str(OUT / "d-dashboard.png"), full_page=True)
+    p3.goto(BASE + f"/#/libraries/{exp['library_id']}")
+    p3.wait_for_selector(".seat-grid")
+    p3.screenshot(path=str(OUT / "d-library.png"), full_page=True)
+
+    # ---------------- 商院平面圖座位圖
+    commerce = next(l for l in libs if l["name"] == "商院圖書館")
+    plan = p3.evaluate("fetch('/floorplans/commerce.json').then(r=>r.json())")
+    p3.goto(BASE + f"/#/libraries/{commerce['library_id']}")
+    p3.wait_for_selector(".plan .pseat")
+    n_markers = p3.evaluate("document.querySelectorAll('.plan .pseat').length")
+    check("商院以平面圖顯示，標記數＝平面圖座位數＝總座位數",
+          n_markers == len(plan["seats"]) == commerce["total_seats"], f"{n_markers}/{len(plan['seats'])}/{commerce['total_seats']}")
+    # 每個標記都落在平面圖 JSON 的椅子中心（誤差 1px 以內，原圖座標）
+    off = p3.evaluate("""(plan) => {
+      const box = document.querySelector('.plan').getBoundingClientRect();
+      const k = plan.width / box.width;
+      const pos = Object.fromEntries(plan.seats.map(s => [s.no, s]));
+      let worst = 0;
+      for (const b of document.querySelectorAll('.plan .pseat')) {
+        const r = b.getBoundingClientRect();
+        const no = b.textContent.trim();
+        const cx = (r.left + r.width / 2 - box.left) * k, cy = (r.top + r.height / 2 - box.top) * k;
+        worst = Math.max(worst, Math.abs(cx - pos[no].x), Math.abs(cy - pos[no].y));
+      }
+      return worst;
+    }""", plan)
+    check("座位標記對準平面圖上的椅子", off <= 1.5, f"最大偏差 {off:.2f}px")
+    counts = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+    check("平面圖狀態數與統計一致", counts == [commerce["available"], commerce["occupied"], commerce["away"], commerce["flagged"]], str(counts))
+    p3.screenshot(path=str(OUT / "d-plan.png"), full_page=True)
+    axe(p3, "平面圖（桌機）")
+
+    # 點選座位 → 開啟詳細視窗
+    first_av = p3.get_attribute(".plan .pseat.st-available", "data-seat")
+    p3.click(f'.plan .pseat[data-seat="{first_av}"]')
+    p3.wait_for_selector(".modal-backdrop.show")
+    check("點選平面圖座位開啟詳細視窗且可入座", p3.query_selector('.modal [data-act="sit"]') is not None, p3.inner_text(".modal-title"))
+    p3.keyboard.press("Escape")
+    p3.wait_for_function("!document.querySelector('.modal-backdrop')")
+
+    # 縮放
+    z0 = p3.inner_text("#zoomLabel")
+    p3.click('[data-zoom="in"]')
+    z1 = p3.inner_text("#zoomLabel")
+    w = p3.evaluate("document.querySelector('.plan').getBoundingClientRect().width")
+    check("放大按鈕改變平面圖大小", z0 != z1 and abs(w - 2000 * int(z1.rstrip('%')) / 100) < 2, f"{z0} → {z1}, {w:.0f}px")
+
+    # 搜尋 → 定位並開啟
+    p3.fill("#seatSearch", "150")
+    p3.press("#seatSearch", "Enter")
+    p3.wait_for_selector(".modal-backdrop.show")
+    check("平面圖搜尋 150 號開啟視窗", " 150 號座位" in p3.inner_text(".modal-title"))
+    p3.keyboard.press("Escape")
+
+    # 重畫後保留捲動位置
+    sc_before = p3.evaluate("(() => { const s = document.getElementById('planScroll'); s.scrollTop = 300; s.scrollLeft = 400; return [s.scrollLeft, s.scrollTop]; })()")
+    p3.evaluate("window.dispatchEvent(new CustomEvent('app:refresh'))")
+    p3.wait_for_timeout(1200)
+    sc_after = p3.evaluate("(() => { const s = document.getElementById('planScroll'); return [s.scrollLeft, s.scrollTop]; })()")
+    check("即時更新重畫後保留平面圖位置", sc_before == sc_after, f"{sc_before} → {sc_after}")
+
+    # 切換為列表並記住
+    p3.click('[data-view="grid"]')
+    p3.wait_for_selector(".seat-grid")
+    p3.reload()
+    p3.wait_for_selector(".seat-grid")
+    check("切換成列表並於重新整理後保留", p3.query_selector(".plan") is None)
+    p3.click('[data-view="plan"]')
+    p3.wait_for_selector(".plan")
+
+    # 資料庫與平面圖不一致（例如沒有重建 seed）→ 改用方格並提示
+    def fake_plan(route):
+        bad = dict(plan, seats=plan["seats"][:30])
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(bad))
+    ctx4 = browser.new_context(viewport={"width": 1366, "height": 900})
+    p4 = ctx4.new_page()
+    p4.route("**/floorplans/commerce.json", fake_plan)
+    login(p4, "113000003")
+    p4.goto(BASE + f"/#/libraries/{commerce['library_id']}")
+    p4.wait_for_selector(".seat-grid")
+    check("平面圖與資料不符時改用方格並提示重建", "seed --reset" in p4.inner_text(".seatmap-card"))
+
+    # 手機
+    page.goto(BASE + f"/#/libraries/{commerce['library_id']}")
+    page.wait_for_selector(".plan .pseat")
+    m_zoom = page.inner_text("#zoomLabel")
+    check("手機預設放大到可點選（80%）", m_zoom == "80%", m_zoom)
+    check("手機平面圖頁面本身無水平捲動", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    page.screenshot(path=str(OUT / "m-plan.png"), full_page=False)
+    axe(page, "平面圖（手機）")
+    page.tap(".plan .pseat.st-occupied")
+    page.wait_for_selector(".modal-backdrop.show")
+    check("手機點選平面圖座位", "號座位" in page.inner_text(".modal-title"))
+    page.screenshot(path=str(OUT / "m-plan-modal.png"))
+
+    check("沒有 JavaScript 錯誤", not errors, "; ".join(errors)[:1000])
+    browser.close()
+
+fails = [r for r in results if not r[1]]
+print(f"\n{len(results) - len(fails)}/{len(results)} passed")
+sys.exit(1 if fails else 0)

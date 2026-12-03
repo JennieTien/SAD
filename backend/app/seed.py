@@ -5,11 +5,13 @@
 
 注意：
 - 座位數量與狀態分布來自企畫書示範數據，不代表實際館內座位數量。
-- 座位排列為「示範用格狀配置」，並非五館實際平面圖；正式資料可直接修改
-  seat 資料表的 pos_row / pos_col / zone。
+- 商院圖書館的座位來自實際平面圖（frontend/floorplans/commerce.json，由
+  tools/extract_floorplan.py 從平面圖擷取），座位數、編號、區域與平面圖一致。
+- 其他四館仍是「示範用格狀配置」，並非實際平面圖；取得平面圖後用同樣方式加入 FLOORPLAN_LIBRARIES。
 - 使用固定亂數種子，每次重建結果一致，方便團隊對照測試。
 """
 import argparse
+import json
 import math
 import random
 from datetime import datetime, timedelta, timezone
@@ -26,12 +28,45 @@ DEMO_ACCOUNTS = [
     {"student_no": "admin001", "name": "圖書館館員", "role": "admin"},
 ]
 
+# 有實際平面圖的館別：座位由 frontend/floorplans/<code>.json 建立
+FLOORPLAN_LIBRARIES = {"commerce"}
+FLOORPLAN_ROW_GAP = 10   # 與 tools/extract_floorplan.py 相同：y 相差 10px 以內視為同一列
+
+
+def load_floorplan(code: str) -> list[dict]:
+    """讀取平面圖座位，回傳 [{seat_no, zone, row, col}]；row 在整館內連續（seat 表有 (library, row, col) 唯一限制）。"""
+    path = config.FRONTEND_DIR / "floorplans" / f"{code}.json"
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    out, row = [], 0
+    for zone in plan["zones"]:
+        group = sorted((s for s in plan["seats"] if s["zone"] == zone), key=lambda s: s["y"])
+        rows, last_y = [], None
+        for s in group:
+            if last_y is None or s["y"] - last_y > FLOORPLAN_ROW_GAP:
+                rows.append([])
+            rows[-1].append(s)
+            last_y = s["y"]
+        for r in rows:
+            row += 1
+            for col, s in enumerate(sorted(r, key=lambda s: s["x"]), 1):
+                out.append({"seat_no": s["no"], "zone": zone, "row": row, "col": col})
+    return out
+
+
+def _floorplan_library(code, name, avail_ratio, away_ratio, flagged):
+    seats = load_floorplan(code)
+    total = len(seats)
+    cols = max(s["col"] for s in seats)
+    return (code, name, total, cols, round(total * avail_ratio), round(total * away_ratio), flagged)
+
+
 # (code, 名稱, 座位總數, 座位圖欄數, 空位, 暫離, 待回座)
 # 空位 / 暫離為企畫書示範數據；待回座與使用中由本 seed 合理分配，總和等於座位總數。
+# 商院依平面圖有 233 個座位，空位與暫離沿用企畫書的比例（5/30、4/30）。
 LIBRARIES = [
     ("zhongzheng", "中正圖書館", 48, 8, 12, 9, 3),
     ("daxian", "達賢圖書館", 36, 6, 7, 6, 2),
-    ("commerce", "商院圖書館", 30, 6, 5, 4, 1),
+    _floorplan_library("commerce", "商院圖書館", 5 / 30, 4 / 30, 2),
     ("law", "法學院圖書館", 24, 6, 6, 3, 1),
     ("social", "綜院圖書館", 24, 6, 8, 2, 1),
 ]
@@ -39,7 +74,7 @@ LIBRARIES = [
 # 這些座位一定保持空位，方便直接執行驗收測試 T1（中正 5 號 → 達賢 3 號）
 RESERVED_AVAILABLE = {"zhongzheng": {"5"}, "daxian": {"3"}}
 
-SEED_STUDENT_COUNT = 160
+SEED_STUDENT_COUNT = 400   # 需大於所有館「使用中＋暫離＋待回座」座位總數
 HISTORY_DAYS = 7
 RANDOM_SEED = 20261202
 
@@ -95,16 +130,21 @@ def _populate(conn, rng: random.Random, now: datetime) -> dict:
             "INSERT INTO library(code, name, total_seats, layout_cols, sort_order) VALUES (?, ?, ?, ?, ?)",
             (code, name, total, cols, order))
         lib_id = cur.lastrowid
-        rows = math.ceil(total / cols)
+        if code in FLOORPLAN_LIBRARIES:
+            layout = [(s["seat_no"], s["zone"], s["row"], s["col"]) for s in load_floorplan(code)]
+        else:
+            rows = math.ceil(total / cols)
+            layout = []
+            for i in range(total):
+                r, c = divmod(i, cols)
+                layout.append((str(i + 1), "A 區" if r < math.ceil(rows / 2) else "B 區", r + 1, c + 1))
         seats = []
-        for i in range(total):
-            r, c = divmod(i, cols)
-            zone = "A 區" if r < math.ceil(rows / 2) else "B 區"
+        for seat_no, zone, r, c in layout:
             token = f"{code[:2]}{rng.getrandbits(48):012x}"
             cur = conn.execute(
                 "INSERT INTO seat(library_id, seat_no, qr_token, zone, pos_row, pos_col) VALUES (?, ?, ?, ?, ?, ?)",
-                (lib_id, str(i + 1), token, zone, r + 1, c + 1))
-            seats.append((cur.lastrowid, str(i + 1)))
+                (lib_id, seat_no, token, zone, r, c))
+            seats.append((cur.lastrowid, seat_no))
         lib_seats[code] = (lib_id, seats)
 
     # ---- 歷史資料（先建立，已結束的 session 不受唯一索引限制）----
