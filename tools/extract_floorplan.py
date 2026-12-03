@@ -9,7 +9,12 @@
 
 輸出 frontend/floorplans/<code>.json：
   { "image": "...", "width": 2000, "height": 1404,
-    "seats": [ { "no": "1", "zone": "北側靠窗座位", "x": 74, "y": 26, "w": 9, "h": 15 }, ... ] }
+    "seats": [ { "no": "1", "zone": "北側靠窗座位", "x": 74, "y": 26, "w": 9, "h": 15 }, ... ],
+    "schematic": { "outline", "walls", "rooms", "areas", "shelves", "tables", "sofas", "labels" } }
+
+schematic 是前端畫「簡易示意圖」用的向量資料（座標同原圖像素）：
+  - 書架、桌子、沙發：依顏色自動擷取（見 SHAPE_COLORS）
+  - 外牆輪廓、房間、隔間牆、區域名稱：線條與文字不易自動辨識，寫在 PLANS[code]["schematic"]
 x, y 為椅子中心點（原圖像素），w, h 為椅子大小。座位編號依「區域順序 → 由上而下 → 由左而右」。
 
 各館的區域劃分與排除範圍寫在下方 PLANS；換新平面圖時調整這裡即可。
@@ -43,8 +48,76 @@ PLANS = {
             (265, 455, 305, 500),     # 沙發區中間的小圓桌
             (870, 1060, 1050, 1140),  # 「現刊及過期報紙區」橘色文字
         ],
+        # 簡易示意圖：依原圖量測的外牆、房間與文字（原圖像素座標）
+        "schematic": {
+            # 外牆內緣（L 形建築）
+            "outline": [(8, 8), (998, 8), (998, 433), (608, 433), (608, 884), (1994, 884), (1994, 1396), (8, 1396)],
+            # 隔間牆（線段）
+            "walls": [
+                (8, 1178, 392, 1178),        # 入口與辦公室之間
+                (448, 750, 548, 750), (548, 750, 548, 828),   # 新書展示角
+                (482, 828, 548, 828), (482, 828, 482, 884),
+                (775, 1218, 775, 1396),     # 網路資源檢索室東牆
+            ],
+            # 房間：kind = seminar / service / stairs / room
+            "rooms": [
+                {"x": 540, "y": 8, "w": 188, "h": 199, "kind": "stairs", "label": "樓梯・電梯"},
+                {"x": 528, "y": 322, "w": 229, "h": 105, "kind": "seminar", "label": "研討室（一）"},
+                {"x": 8, "y": 690, "w": 350, "h": 62, "kind": "room", "label": "廁所（女）"},
+                {"x": 8, "y": 758, "w": 182, "h": 70, "kind": "room", "label": "茶水間"},
+                {"x": 8, "y": 832, "w": 350, "h": 61, "kind": "room", "label": "廁所（男）"},
+                {"x": 8, "y": 893, "w": 342, "h": 157, "kind": "stairs", "label": "樓梯・電梯"},
+                {"x": 8, "y": 1180, "w": 267, "h": 216, "kind": "room", "label": "辦公室"},
+                {"x": 277, "y": 1218, "w": 245, "h": 178, "kind": "room", "label": "資訊教室"},
+                {"x": 524, "y": 1218, "w": 251, "h": 178, "kind": "room", "label": "網路資源檢索室"},
+                {"x": 483, "y": 890, "w": 297, "h": 53, "kind": "staff", "label": "館員工作區"},
+                {"x": 788, "y": 890, "w": 152, "h": 113, "kind": "staff", "label": "館員工作區"},
+                {"x": 945, "y": 890, "w": 155, "h": 113, "kind": "staff", "label": "館員工作區"},
+                {"x": 1108, "y": 890, "w": 237, "h": 115, "kind": "stairs", "label": "樓梯"},
+                {"x": 1713, "y": 888, "w": 281, "h": 110, "kind": "seminar", "label": "研討室（二）"},
+                {"x": 528, "y": 972, "w": 257, "h": 103, "kind": "service", "label": "服務台",
+                 "path": [(528, 972), (575, 972), (575, 1030), (785, 1030), (785, 1075), (528, 1075)]},
+                {"x": 548, "y": 1172, "w": 185, "h": 46, "kind": "service", "label": "電腦選位・自助借書", "small": True},
+                {"x": 627, "y": 945, "w": 110, "h": 37, "kind": "service", "label": "指定參考書", "small": True},
+                {"x": 470, "y": 698, "w": 50, "h": 48, "kind": "display", "label": "新書", "small": True},
+                {"x": 786, "y": 1225, "w": 44, "h": 170, "kind": "display", "label": "主題書展", "small": True, "vertical": True},
+                {"x": 285, "y": 1000, "w": 65, "h": 50, "kind": "service", "label": "還書箱", "small": True},
+            ],
+            # 有底色的區域（不擋點選）
+            "areas": [
+                {"x": 1347, "y": 888, "w": 366, "h": 252, "kind": "quiet"},
+            ],
+            # 區域名稱
+            "labels": [
+                {"x": 226, "y": 202, "text": "中文書庫區（II）"},
+                {"x": 912, "y": 66, "text": "中文書庫區（I）"},
+                {"x": 215, "y": 412, "text": "西文書庫區"},
+                {"x": 92, "y": 588, "text": "論文區", "size": 15},
+                {"x": 1530, "y": 1072, "text": "寧靜閱讀區"},
+                {"x": 963, "y": 1112, "text": "現刊及過期報紙區"},
+                {"x": 1225, "y": 1062, "text": "閱報區", "size": 15},
+                {"x": 1855, "y": 1024, "text": "合訂本區"},
+                {"x": 328, "y": 1112, "text": "▲ 出入口", "size": 18, "kind": "entrance"},
+                {"x": 1400, "y": 250, "text": "商學院圖書分館", "size": 40, "kind": "title"},
+            ],
+            # 服務台範圍內的同色物件不要再當成書架
+            "shape_exclude": [(520, 965, 790, 1080), (235, 1075, 420, 1150)],   # 服務台、出入口紅色箭頭
+        },
     },
 }
+
+# 示意圖物件的顏色（原圖取樣）：(類別, 子類, RGB, 最小面積)
+SHAPE_COLORS = [
+    ("shelves", "blue", (1, 114, 194), 300),
+    ("shelves", "red", (193, 0, 3), 300),
+    ("shelves", "red", (173, 1, 25), 300),
+    ("shelves", "green", (51, 132, 14), 300),
+    ("shelves", "orange", (243, 140, 48), 300),
+    ("shelves", "yellow", (255, 192, 51), 300),
+    ("shelves", "teal", (84, 184, 199), 150),
+    ("tables", "wood", (174, 119, 62), 261),
+    ("sofas", "sofa", (227, 205, 178), 120),
+]
 
 BROWN = (174, 119, 62)
 
@@ -70,6 +143,49 @@ def detect_chairs(img_path):
             continue
         chairs.append((x0, y0, x1, y1))
     return a.shape[1], a.shape[0], chairs
+
+
+def detect_shapes(img_path, exclude=()):
+    """依顏色擷取書架、桌子、沙發，回傳 {類別: [{x,y,w,h,kind,round}]}。"""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage as ndi
+
+    a = np.asarray(Image.open(img_path).convert("RGB")).astype(int)
+    out = {"shelves": [], "tables": [], "sofas": []}
+    for group, kind, (cr, cg, cb), min_area in SHAPE_COLORS:
+        tol = 28
+        mask = ((abs(a[..., 0] - cr) <= tol) & (abs(a[..., 1] - cg) <= tol) & (abs(a[..., 2] - cb) <= tol))
+        # 書架、沙發：填補框線造成的小縫，讓一座書架／一張沙發是一塊。
+        # 桌子不做：閉運算會把桌子和旁邊的椅子黏在一起。
+        if group != "tables":
+            mask = ndi.binary_closing(mask, iterations=1)
+        lab, n = ndi.label(mask)
+        if not n:
+            continue
+        areas = ndi.sum(mask, lab, range(1, n + 1))
+        for s, area in zip(ndi.find_objects(lab), areas):
+            if area < min_area:
+                continue
+            y0, y1, x0, x1 = s[0].start, s[0].stop, s[1].start, s[1].stop
+            c = ((x0 + x1) / 2, (y0 + y1) / 2)
+            if any(inside(c, e) for e in exclude):
+                continue
+            w, h = x1 - x0, y1 - y0
+            fill = area / (w * h)
+            if group == "shelves":
+                if min(w, h) < 6:                            # 文字筆畫
+                    continue
+                # 書架是細長形；方形的是安全出口標誌、滅火器、出入口箭頭（閱報架較短，放寬）
+                if max(w, h) / min(w, h) < (1.4 if kind == "teal" else 2.5):
+                    continue
+            item = {"x": int(x0), "y": int(y0), "w": int(w), "h": int(h), "kind": kind}
+            if group == "tables" and 0.7 < fill < 0.83 and 0.85 < w / h < 1.18:   # 圓面積 / 外接方形 ≈ 0.785
+                item["round"] = True                    # 圓桌
+            out[group].append(item)
+    for g in out.values():
+        g.sort(key=lambda r: (r["y"], r["x"]))
+    return out
 
 
 def inside(pt, rect):
@@ -114,17 +230,29 @@ def build(code, preview=None):
     seats = numbered
     for i, s in enumerate(seats, 1):
         s["no"] = str(i)
+    sch = dict(plan.get("schematic", {}))
+    if sch:
+        sch.update(detect_shapes(img, sch.pop("shape_exclude", ())))
+        sch["outline"] = [list(p) for p in sch["outline"]]
+        sch["walls"] = [list(w) for w in sch.get("walls", [])]
+        for r in sch.get("rooms", []):
+            if "path" in r:
+                r["path"] = [list(p) for p in r["path"]]
     out = {
         "library": code, "title": plan["title"], "image": f"/floorplans/{web.name}",
         "width": width, "height": height,
         "zones": [z for z in order if any(s["zone"] == z for s in seats)],
         "seats": [{k: s[k] for k in ("no", "zone", "x", "y", "w", "h")} for s in seats],
     }
+    if sch:
+        out["schematic"] = sch
     dest = FLOORPLAN_DIR / f"{code}.json"
     dest.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"{dest.relative_to(ROOT)}：{len(seats)} 個座位")
     for z in out["zones"]:
         print(f"  {z}: {sum(1 for s in seats if s['zone'] == z)}")
+    if sch:
+        print("  示意圖：", {k: len(sch[k]) for k in ("shelves", "tables", "sofas", "rooms")})
 
     if preview:
         from PIL import Image, ImageDraw

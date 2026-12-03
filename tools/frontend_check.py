@@ -260,7 +260,8 @@ with sync_playwright() as p:
     check("平面圖搜尋 150 號開啟視窗", " 150 號座位" in p3.inner_text(".modal-title"))
     p3.keyboard.press("Escape")
 
-    # 重畫後保留捲動位置
+    # 重畫後保留捲動位置（先等前一步搜尋的平滑捲動結束）
+    p3.wait_for_timeout(1500)
     sc_before = p3.evaluate("(() => { const s = document.getElementById('planScroll'); s.scrollTop = 300; s.scrollLeft = 400; return [s.scrollLeft, s.scrollTop]; })()")
     p3.evaluate("window.dispatchEvent(new CustomEvent('app:refresh'))")
     p3.wait_for_timeout(1200)

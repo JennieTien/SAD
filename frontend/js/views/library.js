@@ -385,13 +385,51 @@ function planView(p, seats, filter) {
       + `width:${pct(MARKER, p.width)};height:${pct(MARKER, p.height)}`;
     return seatMarker(s, style, filter);
   }).join('');
+  const base = p.schematic
+    ? schematicSvg(p)
+    : `<img src="${esc(p.image)}" alt="${esc(p.title)}平面配置圖" width="${p.width}" height="${p.height}" draggable="false">`;
   return `
     <div class="plan-scroll" id="planScroll">
-      <div class="plan" style="width:${p.width}px;height:${p.height}px">
-        <img src="${esc(p.image)}" alt="${esc(p.title)}平面配置圖" width="${p.width}" height="${p.height}" draggable="false">
+      <div class="plan${p.schematic ? ' is-schematic' : ''}" style="width:${p.width}px;height:${p.height}px">
+        ${base}
         ${markers}
       </div>
     </div>`;
+}
+
+// 簡易示意圖：依平面圖量測的外牆、房間、書架、桌子重新繪製（座標同原圖像素，所以座位位置不變）。
+// 顏色全部由 CSS 的 .sv-* 類別決定，深色模式自動切換。
+function schematicSvg(p) {
+  const sc = p.schematic;
+  const pts = (list) => list.map(([x, y]) => `${x},${y}`).join(' ');
+  const rect = (r, cls, rx = 3) => `<rect class="${cls}" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="${rx}"/>`;
+  const text = (x, y, t, { size = 17, cls = 'sv-label', vertical = false } = {}) => (vertical
+    ? `<text class="${cls}" x="${x}" y="${y}" font-size="${size}" writing-mode="vertical-rl" text-anchor="middle" dominant-baseline="central">${esc(t)}</text>`
+    : `<text class="${cls}" x="${x}" y="${y}" font-size="${size}" text-anchor="middle" dominant-baseline="central">${esc(t)}</text>`);
+
+  const areas = (sc.areas || []).map((a) => rect(a, `sv-area sv-area-${a.kind}`, 6)).join('');
+  const rooms = (sc.rooms || []).map((r) => {
+    const cls = `sv-room sv-room-${r.kind}`;
+    const shape = r.path ? `<polygon class="${cls}" points="${pts(r.path)}"/>` : rect(r, cls, 4);
+    const size = r.small ? 13 : (r.kind === 'seminar' ? 22 : 17);
+    const cx = r.path ? r.x + r.w / 2 : r.x + r.w / 2;
+    const cy = r.path ? r.y + r.h * 0.78 : r.y + r.h / 2;
+    return shape + text(cx, cy, r.label, { size, cls: `sv-room-label sv-room-label-${r.kind}`, vertical: r.vertical });
+  }).join('');
+  const walls = (sc.walls || []).map(([x1, y1, x2, y2]) => `<line class="sv-wall" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`).join('');
+  const shelves = (sc.shelves || []).map((s) => rect(s, `sv-shelf sv-shelf-${s.kind}`, 2)).join('');
+  const sofas = (sc.sofas || []).map((s) => rect(s, 'sv-sofa', 5)).join('');
+  const tables = (sc.tables || []).map((t) => (t.round
+    ? `<ellipse class="sv-table" cx="${t.x + t.w / 2}" cy="${t.y + t.h / 2}" rx="${t.w / 2}" ry="${t.h / 2}"/>`
+    : rect(t, 'sv-table', 3))).join('');
+  const labels = (sc.labels || []).map((l) => text(l.x, l.y, l.text, { size: l.size || 18, cls: `sv-label${l.kind ? ' sv-label-' + l.kind : ''}` })).join('');
+
+  return `<svg class="schematic" viewBox="0 0 ${p.width} ${p.height}" role="img" aria-label="${esc(p.title)}座位示意圖">
+    <polygon class="sv-floor" points="${pts(sc.outline)}"/>
+    ${areas}${rooms}${shelves}${sofas}${tables}${walls}
+    <polygon class="sv-outline" points="${pts(sc.outline)}"/>
+    ${labels}
+  </svg>`;
 }
 
 function seatMarker(s, style, filter) {
