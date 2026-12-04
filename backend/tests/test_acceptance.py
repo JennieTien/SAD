@@ -348,8 +348,10 @@ def test_away_timer_is_server_side_and_survives_reload(client, users, free_seat)
     clock.advance(minutes=11, seconds=28)
     cur = me(client, users["A"])["current_seat"]     # 等同重新整理
     assert cur["status"] == "away"
-    assert cur["away_elapsed_seconds"] == 11 * 60 + 28
-    assert cur["away_remaining_seconds"] == 18 * 60 + 32
+    # 時鐘是「真實時間 + 偏移」，兩次請求之間可能剛好跨過一秒，容許 1 秒誤差
+    extra = cur["away_elapsed_seconds"] - (11 * 60 + 28)
+    assert extra in (0, 1)
+    assert cur["away_remaining_seconds"] == 18 * 60 + 32 - extra
     assert cur["is_overdue"] is False
 
 
@@ -393,7 +395,8 @@ def test_report_missing_session(client, users):
 def test_libraries_are_isolated(client, users, conn):
     libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
     assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商院圖書館", "法學院圖書館", "綜院圖書館"]
-    expected = {"中正圖書館": (48, 12, 9), "達賢圖書館": (36, 7, 6), "商院圖書館": (233, 39, 31),
+    # 中正（B1～4F 共 1706 席）與商院（233 席）依平面圖；其他三館為示範格狀配置
+    expected = {"中正圖書館": (1706, 426, 320), "達賢圖書館": (36, 7, 6), "商院圖書館": (233, 39, 31),
                 "法學院圖書館": (24, 6, 3), "綜院圖書館": (24, 8, 2)}
     all_ids = set()
     for l in libs:
@@ -456,7 +459,7 @@ def test_profile_masks_student_no(client, users):
 def test_statistics(client, users):
     data = client.get("/api/admin/statistics", headers=users["admin"]).json()
     t = data["totals"]
-    assert t["seats"] == 365 and t["available"] == 72   # 商院依平面圖 233 席
+    assert t["seats"] == 2023 and t["available"] == 486   # 中正 1706 席、商院 233 席依平面圖
     assert len(data["daily_sits"]) == 7 and len(data["libraries"]) == 5
     assert t["reports_total"] >= t["reports_established"] >= 0
     assert t["violations_total"] > 0

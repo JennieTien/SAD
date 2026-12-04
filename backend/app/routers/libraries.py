@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 
 from .. import clock, config, services
 from ..db import get_db
@@ -27,12 +28,13 @@ def library_seats(library_id: int, user=Depends(get_current_user), conn=Depends(
     summary = next((l for l in services.library_summaries(conn) if l["library_id"] == library_id), None)
     if not summary:
         raise ApiError(404, "LIBRARY_NOT_FOUND", "找不到此圖書館")
-    return {
+    # 中正有上千個座位；內容都是基本型別，直接輸出 JSON，略過 FastAPI 逐欄轉換（約省 200ms）
+    return JSONResponse({
         "server_time": clock.iso(clock.now()),
         "library": summary,
         "seats": services.seats_for_library(conn, library_id, user),
         "rules": rules(),
-    }
+    })
 
 
 @router.get("/seats/qr/{qr_token}")

@@ -345,6 +345,80 @@ with sync_playwright() as p:
     check("手機點選平面圖座位", "號座位" in page.inner_text(".modal-title"))
     page.screenshot(path=str(OUT / "m-plan-modal.png"))
 
+    # ---------------- 中正：多樓層（B1～4F），先選樓層與區域，再看該區平面圖
+    zz = next(l for l in libs if l["name"] == "中正圖書館")
+    zplan = p3.evaluate("fetch('/floorplans/zhongzheng.json').then(r=>r.json())")
+    zsecs, zfloors = zplan["sections"], zplan["floors"]
+    check("中正分區座位數合計＝平面圖座位數＝總座位數",
+          sum(len(x["seats"]) for x in zsecs) == len(zplan["seats"]) == zz["total_seats"],
+          f"{len(zplan['seats'])} / {zz['total_seats']}")
+    p3.keyboard.press("Escape")
+    p3.goto(BASE + f"/#/libraries/{zz['library_id']}")
+    p3.wait_for_selector(".floor-tab")
+    check("中正顯示 4 個樓層，預設 B1",
+          [b.inner_text().split("\n")[0] for b in p3.query_selector_all(".floor-tab")] == ["B1", "2F", "3F", "4F"]
+          and p3.get_attribute('.floor-tab[data-floor="B1"]', "aria-pressed") == "true")
+    floor_av = 0
+    for f in zfloors:
+        p3.click(f'.floor-tab[data-floor="{f["id"]}"]')
+        p3.wait_for_function(f"document.querySelector('.floor-tab[data-floor=\"{f['id']}\"]').getAttribute('aria-pressed') === 'true'")
+        mine = [x for x in zsecs if x["floor"] == f["id"]]
+        cards = p3.evaluate("[...document.querySelectorAll('.section-card')].map(c => c.dataset.section)")
+        regions = p3.locator(".ov-region").count()
+        dots = p3.locator(".ov-seat").count()
+        av = p3.evaluate("[...document.querySelectorAll('.section-card b.num')].reduce((a, b) => a + Number(b.textContent), 0)")
+        floor_av += av
+        check(f"中正 {f['id']}：卡片、總覽區域與座位點都只顯示本層（網址帶 floor）",
+              cards == [x["id"] for x in mine] and regions == len(mine) and dots == sum(len(x["seats"]) for x in mine)
+              and f"floor={f['id']}" in p3.evaluate("location.hash"), f"{cards} / {regions} / {dots}")
+    check("中正各層空位合計＝館內空位", floor_av == zz["available"], f"{floor_av}/{zz['available']}")
+    p3.click('.floor-tab[data-floor="2F"]')
+    p3.screenshot(path=str(OUT / "d-zz-floor.png"), full_page=True)
+    axe(p3, "中正選擇樓層與區域（桌機）")
+
+    # 逐區：標記數、只列同樓層的區域分頁、狀態合計；所有區預設縮放相同且顯示編號
+    zcounts, zzooms = [0, 0, 0, 0], set()
+    for sec in zsecs:
+        p3.goto(BASE + f"/#/libraries/{zz['library_id']}?section={sec['id']}")
+        p3.wait_for_selector(".plan .pseat")
+        n = p3.locator(".plan .pseat").count()
+        tabs = p3.evaluate("[...document.querySelectorAll('.section-tab')].map(t => t.dataset.section)")
+        same_floor = [x["id"] for x in zsecs if x["floor"] == sec["floor"]]
+        if n != len(sec["seats"]) or tabs != same_floor:
+            check(f"中正 {sec['id']} 區標記數與區域分頁", False, f"{n}/{len(sec['seats'])} {tabs}")
+        c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+        zcounts = [x + y for x, y in zip(zcounts, c)]
+        zzooms.add(p3.inner_text("#zoomLabel"))
+    check(f"中正 {len(zsecs)} 區狀態數合計與統計一致",
+          zcounts == [zz["available"], zz["occupied"], zz["away"], zz["flagged"]], str(zcounts))
+    check("中正所有區預設縮放相同且 ≥ 95%（顯示編號）",
+          len(zzooms) == 1 and int(next(iter(zzooms)).rstrip("%")) >= 95, str(zzooms))
+    p3.goto(BASE + f"/#/libraries/{zz['library_id']}?section=3F-B")
+    p3.wait_for_selector(".plan .pseat")
+    p3.screenshot(path=str(OUT / "d-zz-plan.png"), full_page=True)
+    axe(p3, "中正分區平面圖（桌機）")
+    p3.click('.section-nav [data-section=""]')
+    p3.wait_for_selector(".section-card")
+    check("中正從分區回到選擇區域時停在同一層",
+          p3.get_attribute('.floor-tab[data-floor="3F"]', "aria-pressed") == "true" and "floor=3F" in p3.evaluate("location.hash"),
+          p3.evaluate("location.hash"))
+    # 驗收 T1 用的 5 號座位：在 3F 搜尋，自動切到 B1 的分區
+    sec5 = next(x for x in zsecs if any(st["no"] == "5" for st in x["seats"]))
+    p3.fill("#seatSearch", "5")
+    p3.press("#seatSearch", "Enter")
+    p3.wait_for_selector(".modal-backdrop.show")
+    msg = p3.inner_text("#seatSearchMsg")
+    check(f"中正搜尋 5 號：切到 {sec5['id']} 並開啟視窗",
+          f"section={sec5['id']}" in p3.evaluate("location.hash") and " 5 號座位" in p3.inner_text(".modal-title")
+          and f"{sec5['floor']} {sec5['label']} 區" in msg, msg)
+    p3.keyboard.press("Escape")
+
+    page.goto(BASE + f"/#/libraries/{zz['library_id']}")
+    page.wait_for_selector(".floor-tab")
+    check("手機中正選擇樓層頁面無水平捲動", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    page.screenshot(path=str(OUT / "m-zz-floor.png"), full_page=True)
+    axe(page, "中正選擇樓層（手機）")
+
     check("沒有 JavaScript 錯誤", not errors, "; ".join(errors)[:1000])
     browser.close()
 

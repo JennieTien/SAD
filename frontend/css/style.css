@@ -612,20 +612,26 @@ main:focus { outline: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sv-label-entrance { fill: #e0a49e; } }
 
 /* ---------------------------------------------------------------- 分區（先選區域再看平面圖）
-   區域色同樣降低飽和度：灰紫、灰粉、灰綠、灰紅 */
+   區域色同樣降低飽和度：灰紫、灰粉、灰綠、灰紅、灰藍、灰琥珀 */
 .sec-purple { --sec: #6f6396; --sec-soft: #f0eef5; }
 .sec-pink { --sec: #9a5c7c; --sec-soft: #f6eef2; }
 .sec-green { --sec: #557a63; --sec-soft: #edf3ef; }
 .sec-red { --sec: #a35a52; --sec-soft: #f6eeec; }
+.sec-blue { --sec: #4f6f8f; --sec-soft: #edf1f5; }
+.sec-amber { --sec: #8a6a2e; --sec-soft: #f5f0e6; }
 :root[data-theme="dark"] .sec-purple { --sec: #b3a9d4; --sec-soft: #2a2834; }
 :root[data-theme="dark"] .sec-pink { --sec: #d6a3bd; --sec-soft: #33272e; }
 :root[data-theme="dark"] .sec-green { --sec: #9cc4aa; --sec-soft: #232d27; }
 :root[data-theme="dark"] .sec-red { --sec: #dba39c; --sec-soft: #342725; }
+:root[data-theme="dark"] .sec-blue { --sec: #a3bcd6; --sec-soft: #232a32; }
+:root[data-theme="dark"] .sec-amber { --sec: #d8bd85; --sec-soft: #302a20; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .sec-purple { --sec: #b3a9d4; --sec-soft: #2a2834; }
   :root:not([data-theme="light"]) .sec-pink { --sec: #d6a3bd; --sec-soft: #33272e; }
   :root:not([data-theme="light"]) .sec-green { --sec: #9cc4aa; --sec-soft: #232d27; }
   :root:not([data-theme="light"]) .sec-red { --sec: #dba39c; --sec-soft: #342725; }
+  :root:not([data-theme="light"]) .sec-blue { --sec: #a3bcd6; --sec-soft: #232a32; }
+  :root:not([data-theme="light"]) .sec-amber { --sec: #d8bd85; --sec-soft: #302a20; }
 }
 .section-head h2 { margin: 0 0 4px; font-size: 1.15rem; }
 .section-head p { margin: 0 0 12px; }
@@ -671,4 +677,25 @@ main:focus { outline: none; }
 @media (max-width: 760px) {
   .section-picker { grid-template-columns: 1fr; }
   .overview { order: -1; }
+}
+/* 樓層切換（多樓層的館：中正） */
+.floor-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; padding: 4px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.floor-tab { display: grid; gap: 2px; justify-items: center; padding: 8px 10px; border: 1px solid transparent; border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent; color: var(--text-2); font: inherit; cursor: pointer; transition: background .15s; }
+.floor-tab strong { font-size: 1.1rem; letter-spacing: .04em; color: var(--text); }
+.floor-tab small { color: var(--text-3); font-size: .78rem; }
+.floor-tab:hover { background: var(--surface); }
+.floor-tab.active { background: var(--surface); border-color: var(--border-strong); box-shadow: 0 1px 3px rgb(0 0 0 / .08); }
+.floor-tab.active small { color: var(--text-2); }
+.floor-tab:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.floor-desc { margin: 8px 0 0; }
+/* 中庭 */
+.sv-area-garden { fill: #edf0e8; stroke: #cdd5c3; stroke-width: 2; }
+.sv-label-garden { fill: #7d8b70; }
+:root[data-theme="dark"] .sv-area-garden { fill: #242a24; stroke: #46513f; }
+:root[data-theme="dark"] .sv-label-garden { fill: #a4b597; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sv-area-garden { fill: #242a24; stroke: #46513f; }
+  :root:not([data-theme="light"]) .sv-label-garden { fill: #a4b597; }
 }

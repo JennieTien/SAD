@@ -3,6 +3,7 @@ from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import clock, config, services
@@ -30,14 +31,15 @@ def admin_seats(library_id: int | None = None, admin=Depends(require_admin), con
     if library_id is not None and not any(l["library_id"] == library_id for l in libs):
         raise ApiError(404, "LIBRARY_NOT_FOUND", "找不到此圖書館")
     targets = [l for l in libs if library_id is None or l["library_id"] == library_id]
-    return {
+    # 座位上千個，內容都是基本型別：直接輸出 JSON，略過 FastAPI 逐欄轉換
+    return JSONResponse({
         "server_time": clock.iso(clock.now()),
         "demo_mode": config.DEMO_MODE,
         "libraries": [
             {**l, "seats": services.seats_for_library(conn, l["library_id"], admin, include_users=True)}
             for l in targets
         ],
-    }
+    })
 
 
 @router.post("/seats/{seat_id}/release")
