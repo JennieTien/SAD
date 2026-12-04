@@ -164,6 +164,7 @@ PLANS = {
                     ("B1 東北閱讀區", (940, 330, 1035, 490)),      # 斜放的 BH 座位
                     ("B1 北側閱讀區", (480, 440, 1035, 935)),
                     ("B1 東北閱讀區", (1035, 330, 2000, 935)),
+                    ("B1 南側閱讀區", (895, 1360, 925, 1410)),   # 跨界的那張桌子整張歸南側
                     ("B1 東側閱讀區", (900, 935, 2000, 1480)),
                     ("B1 南側閱讀區", (0, 1300, 2000, 2000)),
                 ],
@@ -232,8 +233,8 @@ PLANS = {
                     ("3F 東北閱覽區", (1090, 0, 2000, 900)),
                     ("3F 北側閱覽區", (330, 0, 1090, 900)),
                     ("3F 東側閱覽區", (900, 900, 2000, 1500)),
-                    ("3F 南側閱覽區", (330, 1500, 2000, 2000)),
-                    ("3F 西南閱覽區", (0, 1500, 330, 2000)),
+                    ("3F 南側閱覽區", (320, 1500, 2000, 2000)),
+                    ("3F 西南閱覽區", (0, 1500, 320, 2000)),
                 ],
                 "labels": [
                     {"x": 710, "y": 1130, "text": "中庭", "size": 40, "kind": "garden"},
@@ -956,27 +957,28 @@ def auto_blocks(seats, pad=34):
 DOT = 9      # 總覽圖座位圓點半徑（r=7）再留一點
 
 
-def region_polygons(groups, width, height, cell=4, reach=30, close=72, gap=14, eps=1.6, smooth=5):
-    """樓層總覽圖上各區的外框（不規則多邊形、互不重疊）。groups = {區 id: [(x, y), ...]}。
+def region_polygons(groups, width, height, cell=10, pad=20, close=80, gap=12, reach=30):
+    """樓層總覽圖上各區的外框：只有水平、垂直線（每個轉角都是直角）的多邊形，互不重疊。
+    groups = {區 id: [(x, y), ...]}。
 
-    1. 以 cell px 為一格。每區：離本區座位 reach 以內的格子，再做 close 大小的閉運算，把同一區的座位連成一塊。
-    2. 兩區都想要的格子，給座位比較近的那一區（等於沿兩區座位的中線切開）。
-    3. 交界處兩邊各退 gap/2，留出空隙；描外框後用 Douglas-Peucker 簡化（eps 格），線條才乾淨。
+    1. 以 cell px 為一格。每個座位外擴 pad 的方塊，再用 close 大小的方形做閉運算，把同一區的座位併成一塊；
+       分散的幾塊用長方形帶子連起來。方塊做膨脹／侵蝕，結果還是只有直角。
+    2. 別區座位附近（pad + gap）一律挖掉，所以不會蓋到別區的座位。
+    3. 由小到大依序定案：後面的區扣掉前面已定案的區（外擴 gap），交界處留出空隙。
+    4. 沿格子的邊描外框，合併共線的點。
     回傳 {區 id: (多邊形 [[x, y], ...], 標籤位置 [x, y])}，標籤放在區內離邊界最遠的地方。"""
     import numpy as np
     from scipy import ndimage as ndi
 
-    gw, gh = width // cell + 2, height // cell + 2
+    gw, gh = width // cell + 4, height // cell + 4
     ids = list(groups)
 
-    def disk(r):
+    def sq(r):
         r = max(1, int(round(r)))
-        y, x = np.ogrid[-r:r + 1, -r:r + 1]
-        return x * x + y * y <= r * r
+        return np.ones((2 * r + 1, 2 * r + 1), bool)
 
     def bridge(m):
-        """同一區分散的幾塊用帶狀區域連起來：兩塊在 x（或 y）方向重疊時，帶子寬度就是重疊的部分。"""
-        added = np.zeros_like(m)
+        """同一區分散的幾塊用長方形帶子連起來。"""
         lab, n = ndi.label(m)
         while n > 1:
             objs = ndi.find_objects(lab)
@@ -991,84 +993,130 @@ def region_polygons(groups, width, height, cell=4, reach=30, close=72, gap=14, e
             _, A, B = best
             ox0, ox1 = max(A[1].start, B[1].start), min(A[1].stop, B[1].stop)
             oy0, oy1 = max(A[0].start, B[0].start), min(A[0].stop, B[0].stop)
-            half = int(np.ceil(reach / cell))   # 帶子至少要這麼寬，縮邊後才不會斷
+            half = int(np.ceil(reach / cell))
             if ox1 > ox0 and ox1 - ox0 >= oy1 - oy0:      # 上下：直的帶子
                 y0, y1 = min(A[0].stop, B[0].stop), max(A[0].start, B[0].start)
                 cx = (ox0 + ox1) // 2
-                bx0, bx1 = min(ox0, cx - half), max(ox1, cx + half)
-                added[min(y0, y1) - 1:max(y0, y1) + 1, max(bx0, 0):bx1] = True
+                m[min(y0, y1) - 1:max(y0, y1) + 1, max(min(ox0, cx - half), 0):max(ox1, cx + half)] = True
             elif oy1 > oy0:                     # 左右：橫的帶子
                 x0, x1 = min(A[1].stop, B[1].stop), max(A[1].start, B[1].start)
                 cy = (oy0 + oy1) // 2
-                by0, by1 = min(oy0, cy - half), max(oy1, cy + half)
-                added[max(by0, 0):by1, min(x0, x1) - 1:max(x0, x1) + 1] = True
+                m[max(min(oy0, cy - half), 0):max(oy1, cy + half), min(x0, x1) - 1:max(x0, x1) + 1] = True
             else:                               # 斜對角：兩個外框之間的方塊
-                added[min(A[0].stop, B[0].stop) - 1:max(A[0].start, B[0].start) + 1,
-                      min(A[1].stop, B[1].stop) - 1:max(A[1].start, B[1].start) + 1] = True
-            m = m | added
+                m[min(A[0].stop, B[0].stop) - 1:max(A[0].start, B[0].start) + 1,
+                  min(A[1].stop, B[1].stop) - 1:max(A[1].start, B[1].start) + 1] = True
             lab, n = ndi.label(m)
-        return m, added
+        return m
 
-    dist, cand = [], []
+    seeds, boxes = [], []
     for sid in ids:
         seed = np.zeros((gh, gw), bool)
         for x, y in groups[sid]:
-            seed[int(y // cell), int(x // cell)] = True
-        d = ndi.distance_transform_edt(~seed)
-        m = ndi.binary_closing(d <= reach / cell, structure=disk(close / cell / 2), iterations=1, border_value=0)
-        m, added = bridge(ndi.binary_fill_holes(m | (d <= reach / cell)))
-        d = np.where(added, 0, d)               # 連接帶優先給本區
-        dist.append(d)
-        cand.append(m)
-    dist = np.stack(dist)
-    owner = np.argmin(np.where(np.stack(cand), dist, np.inf), axis=0)
-    anyc = np.stack(cand).any(axis=0)
-    regions = [anyc & (owner == i) for i in range(len(ids))]
-    g = disk(gap / cell / 2)
-    # 每個座位周圍一小圈（圓點半徑）一定屬於自己那一區，鄰區要讓開
-    protect = []
-    for sid in ids:
-        pm = np.zeros((gh, gw), bool)
-        for x, y in groups[sid]:
-            pm[int(y // cell), int(x // cell)] = True
-        protect.append(ndi.binary_dilation(pm, structure=disk(DOT / cell)))
-    shrunk = []
-    for i, r in enumerate(regions):
-        others = np.zeros_like(r)
-        other_protect = np.zeros_like(r)
-        for j, o in enumerate(regions):
+            seed[int(y // cell) + 1, int(x // cell) + 1] = True
+        seeds.append(seed)
+        boxes.append(ndi.binary_dilation(seed, structure=sq(pad / cell)))
+    keep_out = [ndi.binary_dilation(sd, structure=sq((pad + gap) / cell)) for sd in seeds]
+    protect = [ndi.binary_dilation(sd, structure=sq(DOT / cell)) for sd in seeds]       # 座位圓點一定是自己區的
+    hard = [ndi.binary_dilation(sd, structure=sq((DOT + gap) / cell)) for sd in seeds]  # 別區絕對不能進來
+
+    cand = []
+    for i, sid in enumerate(ids):
+        m = ndi.binary_closing(np.pad(boxes[i], 40), structure=sq(close / cell / 2))[40:-40, 40:-40] | boxes[i]
+        m = bridge(ndi.binary_fill_holes(m))
+        for j in range(len(ids)):
             if j != i:
-                others |= o
-                other_protect |= protect[j]
-        allowed = r & ~ndi.binary_dilation(others, structure=g)
-        r = ndi.binary_opening(allowed, structure=disk(2))     # 去掉細碎的尖角
-        r = (ndi.gaussian_filter(r.astype(float), smooth) > 0.5) & allowed   # 波浪狀的邊抹平
-        r = (r | protect[i]) & ~other_protect
+                m &= ~(keep_out[j] & ~protect[i]) & ~hard[j]
+        cand.append(m)
+
+    order = sorted(range(len(ids)), key=lambda i: cand[i].sum())
+    done = np.zeros((gh, gw), bool)
+    final = [None] * len(ids)
+    for i in order:
+        allowed = cand[i] & ~ndi.binary_dilation(done, structure=sq(gap / cell))
+        r = ndi.binary_opening(allowed, structure=sq(2)) | (boxes[i] & allowed)   # 去掉細條
+        r = ndi.binary_closing(r, structure=sq(2)) & allowed                     # 補小缺口
         lab, n = ndi.label(r)
-        if n > 1:                                               # 只留有座位的那一塊（理論上只有一塊）
-            keep = {lab[int(y // cell), int(x // cell)] for x, y in groups[ids[i]]} - {0}
+        keep = {lab[y, x] for y, x in zip(*np.nonzero(seeds[i]))} - {0}
+        if len(keep) > 1:
+            r = bridge(np.isin(lab, list(keep))) & ~ndi.binary_dilation(done, structure=sq(gap / cell))
+            for j in range(len(ids)):
+                if j != i:
+                    r &= ~hard[j]
+            lab, n = ndi.label(r)
+            keep = {lab[y, x] for y, x in zip(*np.nonzero(seeds[i]))} - {0}
             if len(keep) > 1:
-                sys.exit(f"{ids[i]} 區的範圍被切成 {len(keep)} 塊，請調整區域劃分：{[(o[1].start * cell, o[0].start * cell, o[1].stop * cell, o[0].stop * cell) for o in ndi.find_objects(lab)]}")
-            r = np.isin(lab, list(keep))
-        shrunk.append(ndi.binary_fill_holes(r))
+                sys.exit(f"{ids[i]} 區的範圍被切成 {len(keep)} 塊，請調整區域劃分")
+        r = ndi.binary_fill_holes(np.isin(lab, list(keep)))
+        final[i] = r
+        done |= r
+
+    def trace_cells(m):
+        """沿格子邊描外框（只有水平、垂直邊），回傳轉角點。"""
+        ys, xs = np.nonzero(m)
+        nxt = {}
+        P = np.pad(m, 1)
+        for y, x in zip(ys, xs):
+            Y, X = y + 1, x + 1
+            if not P[Y - 1, X]:
+                nxt.setdefault((x, y), []).append((x + 1, y))
+            if not P[Y, X + 1]:
+                nxt.setdefault((x + 1, y), []).append((x + 1, y + 1))
+            if not P[Y + 1, X]:
+                nxt.setdefault((x + 1, y + 1), []).append((x, y + 1))
+            if not P[Y, X - 1]:
+                nxt.setdefault((x, y + 1), []).append((x, y))
+        total = sum(len(v) for v in nxt.values())
+        start = min(nxt, key=lambda q: (q[1], q[0]))
+        pts, cur, prev_d = [start], start, (1, 0)
+        used = 0
+        while True:
+            outs = nxt[cur]
+            if len(outs) > 1:     # 對角相接的點：優先右轉，維持在同一塊的邊上
+                def turn(q):
+                    d = (q[0] - cur[0], q[1] - cur[1])
+                    return -(prev_d[0] * d[1] - prev_d[1] * d[0])
+                outs.sort(key=turn)
+            q = outs.pop(0)
+            used += 1
+            prev_d = (q[0] - cur[0], q[1] - cur[1])
+            cur = q
+            if cur == start:
+                break
+            pts.append(cur)
+        if used != total:
+            sys.exit("區域外框描邊失敗（有對角相接的格子）")
+        out = []
+        n = len(pts)
+        for k in range(n):         # 去掉共線的點，只留轉角
+            a_, b_, c_ = pts[k - 1], pts[k], pts[(k + 1) % n]
+            if (b_[0] - a_[0]) * (c_[1] - b_[1]) != (b_[1] - a_[1]) * (c_[0] - b_[0]):
+                out.append(b_)
+        return out
+
     out = {}
-    for sid, r in zip(ids, shrunk):
-        poly = trace_polygon(r, eps=eps)
+    for sid, r in zip(ids, final):
+        poly = trace_cells(r)
         inner = ndi.distance_transform_edt(r)
         ty, tx = np.unravel_index(np.argmax(inner), inner.shape)
-        out[sid] = ([[int(x * cell), int(y * cell)] for x, y in poly], [int(tx * cell + cell / 2), int(ty * cell + cell / 2)])
-    # 檢查：多邊形互不重疊、每個座位都在自己區的框內
+        out[sid] = ([[int((x - 1) * cell), int((y - 1) * cell)] for x, y in poly],
+                    [int((tx - 1) * cell + cell / 2), int((ty - 1) * cell + cell / 2)])
+    # 檢查：只有水平垂直邊、多邊形互不重疊、每個座位都在自己區的框內
     from PIL import Image, ImageDraw
     masks = []
     for sid in ids:
-        im = Image.new("1", (width + cell * 2, height + cell * 2), 0)
-        ImageDraw.Draw(im).polygon([tuple(p) for p in out[sid][0]], fill=1)
+        poly = out[sid][0]
+        for k in range(len(poly)):
+            a_, b_ = poly[k - 1], poly[k]
+            if a_[0] != b_[0] and a_[1] != b_[1]:
+                sys.exit(f"{sid} 區外框有斜邊")
+        im = Image.new("1", (width + cell * 8, height + cell * 8), 0)
+        ImageDraw.Draw(im).polygon([(x + cell * 4, y + cell * 4) for x, y in poly], fill=1)
         masks.append(np.asarray(im))
     over = (np.sum(masks, axis=0) > 1).sum()
     if over:
         sys.exit(f"總覽圖區域外框有 {over} px 重疊")
     for sid, m in zip(ids, masks):
-        miss = [(x, y) for x, y in groups[sid] if not m[int(y), int(x)]]
+        miss = [(x, y) for x, y in groups[sid] if not m[int(y) + cell * 4, int(x) + cell * 4]]
         if miss:
             sys.exit(f"{sid} 區有座位在外框外：{miss[:5]}")
     return out
