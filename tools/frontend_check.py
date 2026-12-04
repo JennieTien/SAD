@@ -88,12 +88,12 @@ with sync_playwright() as p:
     page.click(".recommend a.btn")
     page.wait_for_selector(".seat-grid, .section-card")
     check("一鍵前往推薦的館並只看空位", f"/libraries/{exp['library_id']}" in page.url and "filter=available" in page.url, page.url)
-    # 以下測方格座位圖：推薦的館可能有平面圖（例如綜院），改用仍是方格圖的法學院
+    # 以下測座位頁的篩選、搜尋與座位視窗：用座位最少的法學院 A 區（五館都是平面圖）
     dx = next(l for l in libs if l["name"] == "法學院圖書館")
-    page.goto(BASE + f"/#/libraries/{dx['library_id']}?filter=available")
-    page.wait_for_selector(".seat-grid")
-    check("方格圖只看空位：篩選按鈕為按下狀態", page.get_attribute('[data-filter="available"]', "aria-pressed") == "true", page.url)
-    dims = page.evaluate("[...document.querySelectorAll('.seat')].every(s => s.classList.contains('st-available') !== s.classList.contains('dim'))")
+    page.goto(BASE + f"/#/libraries/{dx['library_id']}?section=2F-A&filter=available")
+    page.wait_for_selector(".plan .pseat")
+    check("只看空位：篩選按鈕為按下狀態", page.get_attribute('[data-filter="available"]', "aria-pressed") == "true", page.url)
+    dims = page.evaluate("[...document.querySelectorAll('.pseat')].every(s => s.classList.contains('st-available') !== s.classList.contains('dim'))")
     check("只看空位：非空位全部淡化", dims)
 
     # 座位搜尋
@@ -126,7 +126,7 @@ with sync_playwright() as p:
     page.click("#themeBtn")
     t1 = page.evaluate("document.documentElement.dataset.theme")
     page.reload()
-    page.wait_for_selector(".seat-grid")
+    page.wait_for_selector(".plan .pseat")
     t2 = page.evaluate("document.documentElement.dataset.theme")
     stored = page.evaluate("localStorage.getItem('theme')")
     check("深色模式切換並於重新整理後保留", t1 == "dark" and t2 == "dark" and stored == "dark", f"{t1}/{t2}/{stored}")
@@ -212,7 +212,7 @@ with sync_playwright() as p:
     p3.wait_for_selector(".recommend")
     p3.screenshot(path=str(OUT / "d-dashboard.png"), full_page=True)
     p3.goto(BASE + f"/#/libraries/{dx['library_id']}")
-    p3.wait_for_selector(".seat-grid")
+    p3.wait_for_selector(".section-card")
     p3.screenshot(path=str(OUT / "d-library.png"), full_page=True)
 
     # ---------------- 商院平面圖座位圖：先選區域，再看該區平面圖
@@ -494,6 +494,13 @@ with sync_playwright() as p:
 
     check_multifloor("綜院圖書館", "綜院", "social", ["B1", "1F", "2F"], "1F", "1F-C", "so")
     check_multifloor("達賢圖書館", "達賢", "daxian", ["2F", "3F", "4F", "5F", "7F"], "3F", "3F-A", "dx")
+
+    # 法學院只有一層：不顯示樓層分頁，直接選區域
+    p3.goto(BASE + f"/#/libraries/{dx['library_id']}")
+    p3.wait_for_selector(".section-card")
+    check("法學院只有一層：不顯示樓層分頁，直接顯示 2 區",
+          p3.locator(".floor-tab").count() == 0 and p3.locator(".section-card").count() == 2)
+    p3.screenshot(path=str(OUT / "d-law-floor.png"), full_page=True)
 
     check("沒有 JavaScript 錯誤", not errors, "; ".join(errors)[:1000])
     browser.close()

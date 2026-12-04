@@ -31,6 +31,9 @@ ROOT = Path(__file__).resolve().parent.parent
 FLOORPLAN_DIR = ROOT / "frontend" / "floorplans"
 
 # 每館設定。座標皆為原圖像素 (x0, y0, x1, y1)，依序比對，第一個包含椅子中心的區域即為該座位的區域。
+LAW_COLS = [327, 372, 439, 484, 509, 554, 630, 674, 700, 744, 823, 867, 893, 937]
+LAW_ROWS = [717, 729, 742, 757, 770, 782, 797, 810, 822, 837, 850, 862]
+
 PLANS = {
     "commerce": {
         "title": "商學院圖書分館",
@@ -486,6 +489,46 @@ PLANS = {
                      "desc": "南側的單椅與窗邊座位"},
                     {"label": "C", "name": "交誼區", "color": "pink", "zones": ["7F 交誼區"], "fill": 0.3,
                      "desc": "西側的長桌與沙發椅"},
+                ],
+            },
+        ],
+    },
+    "law": {
+        "title": "法學院圖書館",
+        # 只有 2F 一層（法學院院館二樓），座標為原圖像素。只有中間這區長桌是閱覽座位；原本的沙發區已拆除，不畫。
+        # 椅子很小又一張貼一張，用樣板比對確認位置後，發現排列完全規則：7 排雙面長桌，每排左右兩側各 4 張桌子 × 3 張椅子。
+        # 所以直接依規則產生座位與桌子（LAW_COLS：每排長桌左、右兩側椅子的 x；LAW_ROWS：椅子的 y）。
+        "floors": [
+            {
+                "id": "2F", "name": "2F", "image": "law-2f.png", "detector": "manual",
+                "desc": "法學院院館二樓：書庫、電腦教室與閱覽區",
+                "courtyard": False, "top": 0,
+                "outline": [(198, 485), (285, 485), (285, 462), (795, 462), (795, 488), (1590, 488), (1590, 918), (198, 918)],
+                "extra_seats": [(x, y + (1 if i % 2 else 0)) for i, x in enumerate(LAW_COLS) for y in LAW_ROWS],
+                "extra_tables": [{"x": LAW_COLS[i] + 7, "y": y0, "w": LAW_COLS[i + 1] - LAW_COLS[i] - 14, "h": 38}
+                                 for i in range(0, len(LAW_COLS), 2) for y0 in (711, 751, 791, 831)],
+                "rooms": [
+                    {"x": 290, "y": 468, "w": 500, "h": 190, "kind": "room", "label": "書庫"},
+                    {"x": 798, "y": 492, "w": 170, "h": 160, "kind": "room", "label": "文物展示區"},
+                    {"x": 975, "y": 492, "w": 195, "h": 162, "kind": "seminar", "label": "電腦教室"},
+                    {"x": 203, "y": 492, "w": 80, "h": 160, "kind": "stairs", "label": "樓梯"},
+                    {"x": 1205, "y": 492, "w": 85, "h": 150, "kind": "stairs", "label": "樓梯"},
+                    {"x": 1360, "y": 492, "w": 225, "h": 158, "kind": "room", "label": "廁所"},
+                    {"x": 205, "y": 700, "w": 85, "h": 205, "kind": "seminar", "label": "討論室"},
+                    {"x": 1205, "y": 705, "w": 155, "h": 100, "kind": "service", "label": "服務台"},
+                    {"x": 1205, "y": 812, "w": 155, "h": 95, "kind": "room", "label": "資料檢索室"},
+                    {"x": 1368, "y": 705, "w": 212, "h": 200, "kind": "seminar", "label": "研討室"},
+                ],
+                "zones": [
+                    ("2F 西側閱覽區", (300, 700, 590, 880)),
+                    ("2F 東側閱覽區", (600, 700, 960, 880)),
+                ],
+                "labels": [],
+                "sections": [
+                    {"label": "A", "name": "西側閱覽區", "color": "purple", "zones": ["2F 西側閱覽區"],
+                     "desc": "書庫南側、靠討論室的三排長桌"},
+                    {"label": "B", "name": "東側閱覽區", "color": "blue", "zones": ["2F 東側閱覽區"],
+                     "desc": "靠電腦教室一側的四排長桌"},
                 ],
             },
         ],
@@ -1843,6 +1886,8 @@ def build_floors(code, preview=None):
             pts, tables = detect_color_cells(a, fl["colors"], fl.get("splits", ()))
         elif fl["detector"] == "template":
             pts, tables = detect_chairs_template(a, plan["chair_templates"])
+        elif fl["detector"] == "manual":         # 座位全部寫在 extra_seats
+            pts, tables = [], []
         elif fl["detector"] == "lines":
             pts, tables = detect_chairs_lines(a)
             pts = [p for p in pts if any(inside(p, r) for _z, r in fl["zones"])]   # 線條圖雜訊多：只取閱覽區內的

@@ -4,10 +4,9 @@
         python -m app.seed --reset  （清空後重建）
 
 注意：
-- 座位數量與狀態分布來自企畫書示範數據，不代表實際館內座位數量。
-- 中正圖書館（B1、2F、3F、4F）、達賢圖書館（2F、3F、4F、5F、7F）、綜院圖書館（B1、1F、2F）與商院圖書館的座位來自實際平面圖
+- 座位數量、編號與區域來自各館平面圖；座位狀態分布來自企畫書示範數據，不代表館內即時狀況。
+- 中正圖書館（B1、2F、3F、4F）、達賢圖書館（2F、3F、4F、5F、7F）、綜院圖書館（B1、1F、2F）、法學院圖書館（2F）與商院圖書館的座位來自實際平面圖
   （frontend/floorplans/<code>.json，由 tools/extract_floorplan.py 從平面圖擷取），座位數、編號、區域與平面圖一致。
-- 法學院仍是「示範用格狀配置」，並非實際平面圖；取得平面圖後用同樣方式加入 FLOORPLAN_LIBRARIES。
 - 使用固定亂數種子，每次重建結果一致，方便團隊對照測試。
 """
 import argparse
@@ -29,7 +28,7 @@ DEMO_ACCOUNTS = [
 ]
 
 # 有實際平面圖的館別：座位由 frontend/floorplans/<code>.json 建立
-FLOORPLAN_LIBRARIES = {"zhongzheng", "daxian", "commerce", "social"}
+FLOORPLAN_LIBRARIES = {"zhongzheng", "daxian", "commerce", "law", "social"}
 FLOORPLAN_ROW_GAP = 10   # 與 tools/extract_floorplan.py 相同：y 相差 10px 以內視為同一列
 
 
@@ -62,12 +61,12 @@ def _floorplan_library(code, name, avail_ratio, away_ratio, flagged):
 
 # (code, 名稱, 座位總數, 座位圖欄數, 空位, 暫離, 待回座)
 # 空位 / 暫離為企畫書示範數據；待回座與使用中由本 seed 合理分配，總和等於座位總數。
-# 中正、達賢、商院、綜院的座位數來自平面圖，空位與暫離沿用企畫書的比例（中正 12/48、9/48；達賢 7/36、6/36；商院 5/30、4/30；綜院 8/24、2/24）。
+# 五館的座位數都來自平面圖，空位與暫離沿用企畫書的比例（中正 12/48、9/48；達賢 7/36、6/36；商院 5/30、4/30；法學院 6/24、3/24；綜院 8/24、2/24）。
 LIBRARIES = [
     _floorplan_library("zhongzheng", "中正圖書館", 12 / 48, 9 / 48, 3),
     _floorplan_library("daxian", "達賢圖書館", 7 / 36, 6 / 36, 2),
     _floorplan_library("commerce", "商院圖書館", 5 / 30, 4 / 30, 2),
-    ("law", "法學院圖書館", 24, 6, 6, 3, 1),
+    _floorplan_library("law", "法學院圖書館", 6 / 24, 3 / 24, 1),
     _floorplan_library("social", "綜院圖書館", 8 / 24, 2 / 24, 1),
 ]
 

@@ -516,7 +516,7 @@ main:focus { outline: none; }
   --seat-away: #f6e3a6; --seat-away-line: #b8953a; --seat-away-ink: #5a4710;
   --seat-report: #b99b52; --seat-report-line: #8c7438; --seat-report-ink: #2b230d;
   --seat-flag: #c99a86; --seat-flag-line: #95634f; --seat-flag-ink: #2e1a12;
-  --seat-dim: #f1f0ee; --seat-dim-line: #d3d0cc; --seat-dim-ink: #8b8783;
+  --seat-dim: #f1f0ee; --seat-dim-line: #d3d0cc; --seat-dim-ink: #6b6763;
   --seat-shadow: 0 1px 2px rgba(40, 52, 45, .18);
 }
 :root[data-theme="dark"] {

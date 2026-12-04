@@ -157,8 +157,9 @@ export async function mount(el, { state, params }) {
         <div>
           <h1>${esc(lib.name)}</h1>
           <p class="muted small">${plan && !planIssue
-    ? `座位圖依「${esc(plan.title)}平面配置圖」繪製，共 ${plan.seats.length} 個座位${floors().length
+    ? `座位圖依「${esc(plan.title)}平面配置圖」繪製，共 ${plan.seats.length} 個座位${floors().length > 1
       ? `，分為 ${floors().map((f) => f.name).join('、')} ${floors().length} 層樓、${secs.length} 區`
+      : floors().length ? `，位於 ${floors()[0].name}，分為 ${secs.map((s) => s.label || s.id).join('、')} ${secs.length} 區`
       : secs.length ? `，分為 ${secs.map((s) => s.id).join('、')} ${secs.length} 區` : ''}。`
     : '座位圖為示範排列，非館內實際平面配置。'}</p>
         </div>
@@ -178,9 +179,9 @@ export async function mount(el, { state, params }) {
       <section class="card seatmap-card">
         ${picking ? `<div class="section-head">
           <h2>選擇區域</h2>
-          <p class="muted small">先選${floors().length ? '樓層與' : '要去的'}區域，再查看該區的座位平面圖${mySeatNo ? `；你的座位在 <strong>${esc(secTitle(secById(sectionOfNo(mySeatNo))))}</strong>` : ''}</p>
+          <p class="muted small">先選${floors().length > 1 ? '樓層與' : '要去的'}區域，再查看該區的座位平面圖${mySeatNo ? `；你的座位在 <strong>${esc(secTitle(secById(sectionOfNo(mySeatNo))))}</strong>` : ''}</p>
         </div>
-        ${floors().length ? floorTabs(floors(), curFloor(), data.seats, floorOfNo) : ''}` : ''}
+        ${floors().length > 1 ? floorTabs(floors(), curFloor(), data.seats, floorOfNo) : ''}` : ''}
         ${secs.length && !picking ? sectionNav(secs.filter((s) => s.floor === sec.floor), sec, data.seats, sectionOfNo) : ''}
         ${picking ? '' : `<div class="seatmap-toolbar">
           <div class="legend" aria-label="狀態圖例">
