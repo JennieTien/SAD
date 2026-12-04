@@ -88,8 +88,8 @@ with sync_playwright() as p:
     page.click(".recommend a.btn")
     page.wait_for_selector(".seat-grid, .section-card")
     check("一鍵前往推薦的館並只看空位", f"/libraries/{exp['library_id']}" in page.url and "filter=available" in page.url, page.url)
-    # 以下測方格座位圖：推薦的館可能有平面圖（例如綜院），改用仍是方格圖的達賢
-    dx = next(l for l in libs if l["name"] == "達賢圖書館")
+    # 以下測方格座位圖：推薦的館可能有平面圖（例如綜院），改用仍是方格圖的法學院
+    dx = next(l for l in libs if l["name"] == "法學院圖書館")
     page.goto(BASE + f"/#/libraries/{dx['library_id']}?filter=available")
     page.wait_for_selector(".seat-grid")
     check("方格圖只看空位：篩選按鈕為按下狀態", page.get_attribute('[data-filter="available"]', "aria-pressed") == "true", page.url)
@@ -424,72 +424,76 @@ with sync_playwright() as p:
     page.screenshot(path=str(OUT / "m-zz-floor.png"), full_page=True)
     axe(page, "中正選擇樓層（手機）")
 
-    # ---------------- 綜院：多樓層（B1、1F、2F），同中正的流程
-    so = next(l for l in libs if l["name"] == "綜院圖書館")
-    splan = p3.evaluate("fetch('/floorplans/social.json').then(r=>r.json())")
-    ssecs, sfloors = splan["sections"], splan["floors"]
-    check("綜院分區座位數合計＝平面圖座位數＝總座位數",
-          sum(len(x["seats"]) for x in ssecs) == len(splan["seats"]) == so["total_seats"],
-          f"{len(splan['seats'])} / {so['total_seats']}")
-    p3.goto(BASE + f"/#/libraries/{so['library_id']}")
-    p3.wait_for_selector(".floor-tab")
-    check("綜院顯示 3 個樓層（B1、1F、2F），預設 B1",
-          [b.inner_text().split("\n")[0] for b in p3.query_selector_all(".floor-tab")] == ["B1", "1F", "2F"]
-          and p3.get_attribute('.floor-tab[data-floor="B1"]', "aria-pressed") == "true")
-    floor_av, ok_floors = 0, []
-    for f in sfloors:
-        p3.click(f'.floor-tab[data-floor="{f["id"]}"]')
-        p3.wait_for_function(f"document.querySelector('.floor-tab[data-floor=\"{f['id']}\"]').getAttribute('aria-pressed') === 'true'")
-        mine = [x for x in ssecs if x["floor"] == f["id"]]
-        cards = p3.evaluate("[...document.querySelectorAll('.section-card')].map(c => c.dataset.section)")
-        ok_floors.append(cards == [x["id"] for x in mine] and p3.locator(".ov-region").count() == len(mine)
-                         and p3.locator(".ov-seat").count() == sum(len(x["seats"]) for x in mine))
-        floor_av += p3.evaluate("[...document.querySelectorAll('.section-card b.num')].reduce((a, b) => a + Number(b.textContent), 0)")
-    check("綜院各層：卡片、總覽區域與座位點都只顯示本層", all(ok_floors), str(ok_floors))
-    check("綜院各層空位合計＝館內空位", floor_av == so["available"], f"{floor_av}/{so['available']}")
-    # 總覽圖的分區外框：只有水平、垂直邊，且互不重疊（逐層用格點檢查）
-    def poly_mask(poly, w, h, step=4):
-        inside = set()
-        for gy in range(0, h, step):
-            y = gy + step / 2
-            xs = sorted(x0 + (y - y0) * (x1 - x0) / (y1 - y0)
-                        for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]) if (y0 <= y) != (y1 <= y))
-            for a_, b_ in zip(xs[::2], xs[1::2]):
-                inside.update((gx, gy) for gx in range(int(a_ // step) * step, int(b_) + 1, step) if a_ <= gx + step / 2 <= b_)
-        return inside
-    rect_ok, overlap = True, 0
-    for f in sfloors:
-        seen = set()
-        for x in (x for x in ssecs if x["floor"] == f["id"]):
-            poly = x["outlines"][0]
-            rect_ok &= all(p_[0] == q[0] or p_[1] == q[1] for p_, q in zip(poly, poly[1:] + poly[:1]))
-            m = poly_mask(poly, f["width"], f["height"])
-            overlap += len(seen & m)
-            seen |= m
-    check("綜院總覽圖分區外框都是直角、互不重疊", rect_ok and overlap == 0, f"rect={rect_ok} overlap={overlap}")
-    p3.click('.floor-tab[data-floor="1F"]')
-    p3.screenshot(path=str(OUT / "d-so-floor.png"), full_page=True)
-    axe(p3, "綜院選擇樓層與區域（桌機）")
-    scounts, szooms, bad = [0, 0, 0, 0], set(), []
-    for sec in ssecs:
-        p3.goto(BASE + f"/#/libraries/{so['library_id']}?section={sec['id']}")
+    # ---------------- 綜院（B1、1F、2F）、達賢（2F～7F）：多樓層，同中正的流程
+    def check_multifloor(lib_name, short, code, floor_ids, shot_floor, shot_sec, tag):
+        so = next(l for l in libs if l["name"] == lib_name)
+        splan = p3.evaluate(f"fetch('/floorplans/{code}.json').then(r=>r.json())")
+        ssecs, sfloors = splan["sections"], splan["floors"]
+        check(f"{short}分區座位數合計＝平面圖座位數＝總座位數",
+              sum(len(x["seats"]) for x in ssecs) == len(splan["seats"]) == so["total_seats"],
+              f"{len(splan['seats'])} / {so['total_seats']}")
+        p3.goto(BASE + f"/#/libraries/{so['library_id']}")
+        p3.wait_for_selector(".floor-tab")
+        check(f"{short}顯示 {len(floor_ids)} 個樓層（{'、'.join(floor_ids)}），預設 {floor_ids[0]}",
+              [b.inner_text().split("\n")[0] for b in p3.query_selector_all(".floor-tab")] == floor_ids
+              and p3.get_attribute(f'.floor-tab[data-floor="{floor_ids[0]}"]', "aria-pressed") == "true")
+        floor_av, ok_floors = 0, []
+        for f in sfloors:
+            p3.click(f'.floor-tab[data-floor="{f["id"]}"]')
+            p3.wait_for_function(f"document.querySelector('.floor-tab[data-floor=\"{f['id']}\"]').getAttribute('aria-pressed') === 'true'")
+            mine = [x for x in ssecs if x["floor"] == f["id"]]
+            cards = p3.evaluate("[...document.querySelectorAll('.section-card')].map(c => c.dataset.section)")
+            ok_floors.append(cards == [x["id"] for x in mine] and p3.locator(".ov-region").count() == len(mine)
+                             and p3.locator(".ov-seat").count() == sum(len(x["seats"]) for x in mine))
+            floor_av += p3.evaluate("[...document.querySelectorAll('.section-card b.num')].reduce((a, b) => a + Number(b.textContent), 0)")
+        check(f"{short}各層：卡片、總覽區域與座位點都只顯示本層", all(ok_floors), str(ok_floors))
+        check(f"{short}各層空位合計＝館內空位", floor_av == so["available"], f"{floor_av}/{so['available']}")
+        # 總覽圖的分區外框：只有水平、垂直邊，且互不重疊（逐層用格點檢查）
+        def poly_mask(poly, w, h, step=4):
+            inside = set()
+            for gy in range(0, h, step):
+                y = gy + step / 2
+                xs = sorted(x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+                            for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]) if (y0 <= y) != (y1 <= y))
+                for a_, b_ in zip(xs[::2], xs[1::2]):
+                    inside.update((gx, gy) for gx in range(int(a_ // step) * step, int(b_) + 1, step) if a_ <= gx + step / 2 <= b_)
+            return inside
+        rect_ok, overlap = True, 0
+        for f in sfloors:
+            seen = set()
+            for x in (x for x in ssecs if x["floor"] == f["id"]):
+                poly = x["outlines"][0]
+                rect_ok &= all(p_[0] == q[0] or p_[1] == q[1] for p_, q in zip(poly, poly[1:] + poly[:1]))
+                m = poly_mask(poly, f["width"], f["height"])
+                overlap += len(seen & m)
+                seen |= m
+        check(f"{short}總覽圖分區外框都是直角、互不重疊", rect_ok and overlap == 0, f"rect={rect_ok} overlap={overlap}")
+        p3.click(f'.floor-tab[data-floor="{shot_floor}"]')
+        p3.screenshot(path=str(OUT / f"d-{tag}-floor.png"), full_page=True)
+        axe(p3, f"{short}選擇樓層與區域（桌機）")
+        scounts, szooms, bad = [0, 0, 0, 0], set(), []
+        for sec in ssecs:
+            p3.goto(BASE + f"/#/libraries/{so['library_id']}?section={sec['id']}")
+            p3.wait_for_selector(".plan .pseat")
+            n = p3.locator(".plan .pseat").count()
+            tabs = p3.evaluate("[...document.querySelectorAll('.section-tab')].map(t => t.dataset.section)")
+            if n != len(sec["seats"]) or tabs != [x["id"] for x in ssecs if x["floor"] == sec["floor"]]:
+                bad.append(f"{sec['id']} {n}/{len(sec['seats'])} {tabs}")
+            c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+            scounts = [x + y for x, y in zip(scounts, c)]
+            szooms.add(p3.inner_text("#zoomLabel"))
+        check(f"{short} {len(ssecs)} 區標記數與區域分頁正確", not bad, "; ".join(bad))
+        check(f"{short} {len(ssecs)} 區狀態數合計與統計一致",
+              scounts == [so["available"], so["occupied"], so["away"], so["flagged"]], str(scounts))
+        check(f"{short}所有區預設縮放相同且 ≥ 95%（顯示編號）",
+              len(szooms) == 1 and int(next(iter(szooms)).rstrip("%")) >= 95, str(szooms))
+        p3.goto(BASE + f"/#/libraries/{so['library_id']}?section={shot_sec}")
         p3.wait_for_selector(".plan .pseat")
-        n = p3.locator(".plan .pseat").count()
-        tabs = p3.evaluate("[...document.querySelectorAll('.section-tab')].map(t => t.dataset.section)")
-        if n != len(sec["seats"]) or tabs != [x["id"] for x in ssecs if x["floor"] == sec["floor"]]:
-            bad.append(f"{sec['id']} {n}/{len(sec['seats'])} {tabs}")
-        c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
-        scounts = [x + y for x, y in zip(scounts, c)]
-        szooms.add(p3.inner_text("#zoomLabel"))
-    check(f"綜院 {len(ssecs)} 區標記數與區域分頁正確", not bad, "; ".join(bad))
-    check(f"綜院 {len(ssecs)} 區狀態數合計與統計一致",
-          scounts == [so["available"], so["occupied"], so["away"], so["flagged"]], str(scounts))
-    check("綜院所有區預設縮放相同且 ≥ 95%（顯示編號）",
-          len(szooms) == 1 and int(next(iter(szooms)).rstrip("%")) >= 95, str(szooms))
-    p3.goto(BASE + f"/#/libraries/{so['library_id']}?section=1F-C")
-    p3.wait_for_selector(".plan .pseat")
-    p3.screenshot(path=str(OUT / "d-so-plan.png"), full_page=True)
-    axe(p3, "綜院分區平面圖（桌機）")
+        p3.screenshot(path=str(OUT / f"d-{tag}-plan.png"), full_page=True)
+        axe(p3, f"{short}分區平面圖（桌機）")
+
+    check_multifloor("綜院圖書館", "綜院", "social", ["B1", "1F", "2F"], "1F", "1F-C", "so")
+    check_multifloor("達賢圖書館", "達賢", "daxian", ["2F", "3F", "4F", "5F", "7F"], "3F", "3F-A", "dx")
 
     check("沒有 JavaScript 錯誤", not errors, "; ".join(errors)[:1000])
     browser.close()

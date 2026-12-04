@@ -284,6 +284,212 @@ PLANS = {
             },
         ],
     },
+    "daxian": {
+        "title": "達賢圖書館",
+        # 多樓層（2F、3F、4F、5F、7F），座標為原圖像素。CAD 線條圖：椅子用 detect_chairs_lines 找，只取閱覽區內的。
+        # 只算開放閱覽座位；討論室、研討室、會議室、教室、辦公室、大廳活動座位都不算。外框、挑空（voids）手動描。
+        # 座位編號整館連續：2F → 3F → 4F → 5F → 7F。
+        "floors": [
+            {
+                "id": "2F", "name": "2F", "image": "daxian-2f.png", "detector": "lines",
+                "desc": "入口樓層：大廳、服務台與展示區",
+                "courtyard": False, "top": 0,
+                "outline": [(52, 92), (1895, 92), (1895, 1925), (52, 1925)],
+                "blank": [(820, 1660, 1000, 1715)],     # 區域名稱文字
+                # 弧形沙發椅、單人沙發、雙人沙發：外形大，直接寫位置
+                "exclude": [(96, 1173, 114, 1191), (116, 1295, 134, 1313)],   # 弧形沙發椅之間的小圓邊桌
+                "extra_seats": [(140, 1130), (117, 1155), (104, 1212), (114, 1276), (151, 1316), (174, 1334),
+                                (811, 1766), (1172, 1800), (1200, 1800)],
+                "zones": [
+                    ("2F 悠遊體驗區", (65, 1100, 250, 1350)),
+                    ("2F 悠遊體驗區", (180, 1440, 420, 1610)),
+                    ("2F 閱覽座位區", (660, 1650, 1350, 1915)),
+                ],
+                "rooms": [
+                    {"x": 370, "y": 105, "w": 540, "h": 355, "kind": "room", "label": "大廳"},
+                    {"x": 440, "y": 1010, "w": 470, "h": 590, "kind": "room", "label": "挑空展示區"},
+                    {"x": 930, "y": 1020, "w": 320, "h": 580, "kind": "room", "label": "特藏調閱展示區"},
+                    {"x": 1320, "y": 510, "w": 560, "h": 760, "kind": "room", "label": "善本庫房"},
+                    {"x": 930, "y": 690, "w": 320, "h": 310, "kind": "room", "label": "特藏辦公室"},
+                    {"x": 60, "y": 100, "w": 300, "h": 310, "kind": "room", "label": "廁所"},
+                    {"x": 730, "y": 620, "w": 190, "h": 350, "kind": "service", "label": "自助預約取書區"},
+                ],
+                "labels": [],
+                "sections": [
+                    {"label": "A", "name": "悠遊體驗區", "color": "purple", "zones": ["2F 悠遊體驗區"], "fill": 0.3,
+                     "desc": "弧形沙發椅與方桌"},
+                    {"label": "B", "name": "閱覽座位區", "color": "blue", "zones": ["2F 閱覽座位區"], "fill": 0.4,
+                     "desc": "南側的方桌、沙發與長桌"},
+                ],
+            },
+            {
+                "id": "3F", "name": "3F", "image": "daxian-3f.png", "detector": "lines",
+                "desc": "學習共享區與層退閱覽區",
+                "courtyard": False, "top": 0,
+                "outline": [(330, 85), (1930, 85), (1930, 1735), (600, 1735), (600, 1465), (235, 1465), (235, 1170),
+                            (30, 910), (30, 405), (330, 405)],
+                "voids": [[(665, 965), (1095, 965), (1095, 1440), (850, 1440), (665, 1260)]],
+                "exclude": [
+                    (517, 497, 537, 517), (847, 320, 867, 340), (850, 741, 870, 761), (443, 623, 463, 643),  # 牆上的字、書架
+                    (640, 885, 745, 930), (1100, 885, 1205, 945), (1135, 1315, 1185, 1390),   # 書架、自助借書機
+                    (1150, 1440, 1180, 1475), (1090, 1458, 1112, 1482),
+                    (250, 1200, 560, 1440),    # 學習共享區一的沙發區：改用下面的位置
+                ],
+                "extra_seats": [
+                    (191, 807), (191, 869),                                                     # 圓桌被遮住的椅子
+                    (325, 1230), (315, 1255), (322, 1330), (322, 1355), (322, 1385),            # 圓凳
+                    (443, 1365), (472, 1367), (495, 1395),
+                    (290, 1320), (290, 1355), (290, 1392), (320, 1283), (352, 1232), (352, 1262),  # 沙發
+                    (430, 1335), (470, 1335), (520, 1360), (540, 1390),
+                ],
+                "zones": [
+                    ("3F 學習共享區三", (600, 150, 880, 410)),
+                    ("3F 學習共享區三", (345, 440, 880, 800)),
+                    ("3F 學習共享區二", (30, 410, 330, 880)),
+                    ("3F 學習共享區一", (30, 900, 600, 1460)),
+                    ("3F 層退閱覽區", (650, 880, 1240, 1480)),
+                    ("3F 一般閱覽區", (870, 1490, 1630, 1725)),
+                ],
+                "rooms": [
+                    {"x": 880, "y": 140, "w": 360, "h": 660, "kind": "room", "label": "特藏前置作業區"},
+                    {"x": 1255, "y": 510, "w": 605, "h": 950, "kind": "room", "label": "特藏紙本庫房"},
+                    {"x": 340, "y": 130, "w": 260, "h": 270, "kind": "room", "label": "廁所"},
+                ],
+                "labels": [],
+                "sections": [
+                    {"label": "A", "name": "學習共享區三", "color": "purple", "zones": ["3F 學習共享區三"],
+                     "desc": "北側的圓桌座位"},
+                    {"label": "B", "name": "學習共享區二", "color": "blue", "zones": ["3F 學習共享區二"],
+                     "desc": "西北角的圓桌座位"},
+                    {"label": "C", "name": "學習共享區一", "color": "pink", "zones": ["3F 學習共享區一"], "fill": 0.4,
+                     "desc": "西南側的沙發與小圓凳"},
+                    {"label": "D", "name": "層退閱覽區", "color": "green", "zones": ["3F 層退閱覽區"],
+                     "desc": "挑空周圍的長桌"},
+                    {"label": "E", "name": "一般閱覽區", "color": "red", "zones": ["3F 一般閱覽區"],
+                     "desc": "南側弧形長桌的圓凳"},
+                ],
+            },
+            {
+                "id": "4F", "name": "4F", "image": "daxian-4f.png", "detector": "lines",
+                "desc": "資訊檢索、多媒體視聽與閱覽區",
+                "courtyard": False, "top": 0,
+                "outline": [(15, 30), (1965, 30), (1965, 1445), (1060, 1445), (15, 560)],
+                "voids": [[(900, 700), (1365, 700), (1365, 1205), (1060, 1205), (880, 1040), (880, 700)]],
+                "exclude": [
+                    (860, 1060, 1030, 1215),     # 挑空斜邊的單椅與小圓桌：改用下面的位置
+                    (1050, 385, 1500, 520),      # 多媒體 3～5 人視聽區：沙發，改用下面的位置
+                    (1760, 370, 1965, 770),      # 多媒體 1 人視聽區：三人一組的圓形座位，改用下面的位置
+                ],
+                "extra_seats": [
+                    # 一般閱覽區二：斜放的四人桌（椅子黏著桌子）與挑空斜邊的單椅
+                    (730, 1088), (715, 1105), (765, 1120), (750, 1137), (792, 1141), (777, 1158), (827, 1173), (812, 1190), (901, 1231), (886, 1248), (936, 1263), (921, 1280), (958, 1281), (943, 1298), (993, 1313), (978, 1330), (1020, 1334), (1005, 1351), (1055, 1366), (1040, 1383),
+                    (884, 1070), (909, 1095), (937, 1117), (967, 1145), (982, 1170), (1017, 1198),
+                    (88, 410), (210, 433), (132, 523),                                       # 資訊檢索作業區
+                    (1140, 443), (1140, 470), (1283, 443), (1283, 470),                      # 3～5 人視聽區的雙人沙發
+                    (1303, 443), (1303, 470), (1430, 443), (1430, 470),
+                    (1580, 827), (1567, 842), (1682, 846), (1667, 861),                      # 2 人視聽區的方桌
+                    (1565, 923), (1581, 936), (1667, 907), (1682, 919),
+                    # 1 人視聽區：7 組圓形座位，每組 3 人
+                    (1841, 419), (1858, 449), (1824, 449), (1938, 366), (1955, 396), (1921, 396), (1938, 453), (1955, 483), (1921, 483), (1847, 525), (1864, 555), (1830, 555), (1938, 597), (1955, 627), (1921, 627), (1847, 641), (1864, 671), (1830, 671), (1938, 684), (1955, 714), (1921, 714),
+                ],
+                "zones": [
+                    ("4F 資訊檢索作業區", (30, 370, 300, 560)),
+                    ("4F 一般閱覽區二", (640, 1040, 1075, 1440)),
+                    ("4F 學習角落區", (640, 385, 880, 520)),
+                    ("4F 學習角落區", (1050, 385, 1500, 520)),
+                    ("4F 多媒體視聽區", (1760, 355, 1965, 770)),
+                    ("4F 多媒體視聽區", (1520, 560, 1760, 1185)),
+                    ("4F 層退閱覽區", (990, 620, 1490, 1210)),
+                    ("4F 一般閱覽區", (1080, 1230, 1720, 1430)),
+                ],
+                "rooms": [
+                    {"x": 20, "y": 40, "w": 580, "h": 300, "kind": "seminar", "label": "資訊檢索教室"},
+                    {"x": 845, "y": 40, "w": 445, "h": 300, "kind": "room", "label": "辦公室"},
+                    {"x": 1290, "y": 40, "w": 430, "h": 300, "kind": "seminar", "label": "簡報室"},
+                    {"x": 1790, "y": 780, "w": 170, "h": 410, "kind": "seminar", "label": "團體聆聽室"},
+                ],
+                "labels": [],
+                "sections": [
+                    {"label": "A", "name": "資訊檢索作業區", "color": "purple", "zones": ["4F 資訊檢索作業區"],
+                     "desc": "西北角的弧形電腦桌"},
+                    {"label": "B", "name": "學習角落區", "color": "blue", "zones": ["4F 學習角落區"],
+                     "desc": "學習角落與多媒體 3～5 人視聽區"},
+                    {"label": "C", "name": "多媒體視聽區", "color": "pink", "zones": ["4F 多媒體視聽區"],
+                     "desc": "多媒體 1 人、2 人視聽座位"},
+                    {"label": "D", "name": "層退閱覽區", "color": "green", "zones": ["4F 層退閱覽區"],
+                     "desc": "挑空周圍的長桌"},
+                    {"label": "E", "name": "一般閱覽區", "color": "red", "zones": ["4F 一般閱覽區"],
+                     "desc": "南側的四人桌"},
+                    {"label": "F", "name": "一般閱覽區二", "color": "amber", "zones": ["4F 一般閱覽區二"], "fill": 0.25,
+                     "desc": "西南側斜向窗邊的閱覽桌"},
+                ],
+            },
+            {
+                "id": "5F", "name": "5F", "image": "daxian-5f.png", "detector": "lines",
+                "desc": "層退閱覽區與一般閱覽區",
+                "courtyard": False, "top": 0,
+                "outline": [(35, 45), (1930, 45), (1930, 1650), (900, 1650), (20, 850), (35, 850)],
+                "voids": [[(685, 640), (1360, 640), (1360, 1370), (870, 1370), (685, 1170)]],
+                "exclude": [
+                    (880, 1440, 1700, 1590),     # 一般閱覽區的單椅、弧形沙發（圓形的是邊桌）：改用下面的位置
+                ],
+                "extra_seats": [
+                    (988, 1393), (1043, 1393), (1088, 1393),                                 # 挑空南側的單椅（黏著牆線）
+                    (1429, 1475), (1505, 1475), (1429, 1533), (1502, 1533),                  # 單人沙發
+                    (1568, 1466), (1629, 1466), (1568, 1542), (1629, 1542),
+                    (1192, 1503), (1196, 1529), (1218, 1542), (1322, 1468), (1348, 1481), (1344, 1507),  # 弧形沙發
+                ],
+                "zones": [
+                    ("5F 層退閱覽區", (790, 560, 1460, 1400)),
+                    ("5F 一般閱覽區", (880, 1430, 1730, 1640)),
+                ],
+                "rooms": [
+                    {"x": 40, "y": 50, "w": 320, "h": 300, "kind": "seminar", "label": "討論室"},
+                    {"x": 760, "y": 50, "w": 900, "h": 350, "kind": "room", "label": "辦公室・研究室"},
+                    {"x": 1590, "y": 620, "w": 320, "h": 740, "kind": "room", "label": "創客研究室"},
+                ],
+                "labels": [],
+                "sections": [
+                    {"label": "A", "name": "層退閱覽區", "color": "purple", "zones": ["5F 層退閱覽區"],
+                     "desc": "挑空周圍的長桌"},
+                    {"label": "B", "name": "一般閱覽區", "color": "blue", "zones": ["5F 一般閱覽區"],
+                     "desc": "南側的沙發、單椅與窗邊座位"},
+                ],
+            },
+            {
+                "id": "7F", "name": "7F", "image": "daxian-7f.png", "detector": "lines",
+                "desc": "層退閱覽區、一般閱覽區與交誼區",
+                "courtyard": False, "top": 0,
+                "outline": [(15, 45), (1935, 45), (1935, 1700), (860, 1700), (25, 890), (15, 890)],
+                "voids": [[(680, 575), (1470, 575), (1470, 1390), (860, 1390), (680, 1210)]],
+                "exclude": [(1183, 1488, 1201, 1506), (1183, 1557, 1201, 1575), (1278, 1519, 1296, 1537), (1329, 1519, 1347, 1537), (1473, 1509, 1491, 1527), (1473, 1542, 1491, 1560), (1214, 1447, 1232, 1465), (396, 1136, 414, 1154)],   # 小圓邊桌、文字、AED
+                "extra_seats": [
+                    (1068, 1503), (1068, 1537),                       # 一般閱覽區的雙人沙發
+                    (85, 785), (115, 765), (205, 755), (235, 770),    # 交誼區的躺椅
+                ],
+                "zones": [
+                    ("7F 交誼區", (420, 430, 600, 600)),
+                    ("7F 交誼區", (20, 600, 600, 1220)),
+                    ("7F 層退閱覽區", (670, 470, 1570, 1400)),
+                    ("7F 一般閱覽區", (850, 1430, 1620, 1650)),
+                ],
+                "rooms": [
+                    {"x": 25, "y": 60, "w": 335, "h": 500, "kind": "seminar", "label": "會議室"},
+                    {"x": 620, "y": 60, "w": 760, "h": 270, "kind": "seminar", "label": "多功能室"},
+                    {"x": 1700, "y": 380, "w": 225, "h": 990, "kind": "seminar", "label": "討論室・研討室"},
+                ],
+                "labels": [],
+                "sections": [
+                    {"label": "A", "name": "層退閱覽區", "color": "purple", "zones": ["7F 層退閱覽區"],
+                     "desc": "挑空周圍的長桌"},
+                    {"label": "B", "name": "一般閱覽區", "color": "blue", "zones": ["7F 一般閱覽區"],
+                     "desc": "南側的單椅與窗邊座位"},
+                    {"label": "C", "name": "交誼區", "color": "pink", "zones": ["7F 交誼區"], "fill": 0.3,
+                     "desc": "西側的長桌與沙發椅"},
+                ],
+            },
+        ],
+    },
     "social": {
         "title": "綜院圖書館",
         # 多樓層（B1、1F、2F），座標為原圖像素。椅子用樣板比對找（同一個椅子圖示轉不同方向），圓桌另外找白色圓形。
@@ -938,6 +1144,79 @@ def detect_chairs_template(a, templates, nms=11):
     return uniq, tables
 
 
+def detect_chairs_lines(a, lo=11, hi=32):
+    """達賢：線條畫的平面圖（CAD 匯出，黑線白底）。椅子是各自獨立的小圖形（圓凳、C 形椅、六角凳、方椅），
+    所以找「大小像椅子的獨立黑線圖形」：外框 lo～hi px、長寬比 < 2.2、黑線占外框 20～55%（太少是桌上的記號、
+    太多是實心物件），中心不能是黑的（打叉的記號）。碰到桌子而黏在一起的方椅，改找「被線圍起來、大小像椅子的白色區塊」。
+    桌子：被線圍起來的較大白色區塊（長方形，或填滿率約 π/4 的圓桌）。回傳 (椅子 [(x, y)], 桌子 [{x,y,w,h}])。"""
+    import numpy as np
+    from scipy import ndimage as ndi
+
+    dark = a.mean(axis=2) < 170
+    found = []
+    lab, _ = ndi.label(dark, structure=np.ones((3, 3)))
+    for i, sl in enumerate(ndi.find_objects(lab), 1):
+        h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        if not (lo <= w <= hi and lo <= h <= hi and max(w, h) / min(w, h) < 2.2):
+            continue
+        m = lab[sl] == i
+        if not 0.2 <= m.mean() <= 0.55 or m[h // 2 - 2:h // 2 + 3, w // 2 - 2:w // 2 + 3].mean() > 0.3:
+            continue
+        found.append(((sl[1].start + sl[1].stop) / 2, (sl[0].start + sl[0].stop) / 2, 0))
+    tables = []
+    wl, _ = ndi.label(~dark)
+    for i, sl in enumerate(ndi.find_objects(wl), 1):
+        h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        m = wl[sl] == i
+        fr = m.mean()
+        if (9 <= w <= 28 and 9 <= h <= 28 and max(w, h) / min(w, h) < 2.4 and fr >= 0.6
+                and ndi.binary_fill_holes(m).sum() - m.sum() < 15):    # 裡面有字的是小圓桌（寫著 80）
+            found.append(((sl[1].start + sl[1].stop) / 2, (sl[0].start + sl[0].stop) / 2, 1))
+        elif 26 <= min(w, h) and max(w, h) <= 260 and w * h <= 20000:
+            if fr >= 0.85:
+                tables.append({"x": int(sl[1].start), "y": int(sl[0].start), "w": int(w), "h": int(h)})
+            elif abs(ndi.binary_fill_holes(wl[sl] == i).mean() - 0.77) <= 0.06 and abs(w - h) <= 4:
+                tables.append({"x": int(sl[1].start), "y": int(sl[0].start), "w": int(w), "h": int(h), "round": True})
+    # 圓桌：C 形椅常互相碰到或分成兩筆畫，上面的方法會漏。改看圓桌外圍一圈（r+3～r+24）的黑線，
+    # 依角度分群，每群一張椅子（角度跨太大的依 50° 拆開）。屬於大物件（牆、書架）的線不算。
+    big = np.zeros_like(dark)
+    for i, sl in enumerate(ndi.find_objects(lab), 1):
+        if max(sl[0].stop - sl[0].start, sl[1].stop - sl[1].start) > 40:
+            big[sl] |= lab[sl] == i
+    H, W = dark.shape
+    for t in tables:
+        if not t.get("round"):
+            continue
+        cx, cy, r = t["x"] + t["w"] / 2, t["y"] + t["h"] / 2, (t["w"] + t["h"]) / 4
+        x0, y0 = max(int(cx - r - 26), 0), max(int(cy - r - 26), 0)
+        x1, y1 = min(int(cx + r + 26), W), min(int(cy + r + 26), H)
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        dd = np.hypot(xx - cx, yy - cy)
+        ring = dark[y0:y1, x0:x1] & ~big[y0:y1, x0:x1] & (dd > r + 3) & (dd < r + 24)
+        rl, k = ndi.label(ndi.binary_dilation(ring, iterations=2))
+        rl = rl * ring
+        for j in range(1, k + 1):
+            py, px = np.nonzero(rl == j)
+            if len(px) < 20:
+                continue
+            px, py = px + x0, py + y0
+            ang = np.degrees(np.arctan2(py - cy, px - cx))
+            if ang.max() - ang.min() > 180:
+                ang = (ang + 360) % 360
+            span = ang.max() - ang.min()
+            nch = max(1, round(span / 50)) if span > 70 else 1
+            for c in range(nch):
+                sel = (ang >= ang.min() + span * c / nch) & (ang <= ang.min() + span * (c + 1) / nch)
+                if sel.sum() >= 10:
+                    found.append((px[sel].mean(), py[sel].mean(), 2))
+    chairs = []
+    for x, y, k in sorted(found, key=lambda p: p[2]):      # 不同方法找到同一張椅子只算一次（圓桌外圍的位置較不準）
+        tol = 12 if k == 2 else 9
+        if all(abs(x - u[0]) > tol or abs(y - u[1]) > tol for u in chairs):
+            chairs.append((x, y))
+    return chairs, tables
+
+
 def detect_color_cells(a, colors, splits=(), top=ZZ_TOP):
     """B1：座位是有顏色的格子（格子裡有白色編號，格子之間是 1px 的灰色線）。
     先用閉運算把文字補起來，再扣掉灰色分隔線，每一塊就是一個座位；面積是一般格子好幾倍的（分隔線不明顯）依面積拆開。
@@ -1173,7 +1452,7 @@ def auto_blocks(seats, pad=34):
 DOT = 9      # 總覽圖座位圓點半徑（r=7）再留一點
 
 
-def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, snap=40, cell=2, outline=None, blocked=(), wall=4, out_ok=0.08, out_max=1600, jog=6):
+def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, snap=40, cell=2, outline=None, blocked=(), wall=4, out_ok=0.08, out_max=1600, jog=6, fills=None):
     """樓層總覽圖上各區的外框：由少數幾個大長方形拼成，只有大直角，互不重疊。
     groups = {區 id: [(x, y), ...]}。
 
@@ -1182,6 +1461,8 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
        而且外擴 gap 後不能碰到別區的長方形。每次挑多出空白最少的一對。
     3. 邊緣差不到 snap 的長方形把邊對齊（往外拉），消掉小台階；分開的幾塊用長方形帶子連起來。
     4. 聯集後描外框，只留轉角。
+    fills = {區 id: 填滿率}：個別區放寬合併門檻（例如斜放成一長條的區，才不會描成一長串小台階）。
+    blocked 的項目有 path 時依多邊形擋（例如切角的挑空），否則依長方形。
     回傳 {區 id: (多邊形 [[x, y], ...], 標籤位置 [x, y])}，標籤放在區內離邊界最遠的地方。"""
     import numpy as np
     from scipy import ndimage as ndi
@@ -1237,8 +1518,13 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
         im = _I.new("1", (int(width) + 2, int(height) + 2), 0)
         _D.Draw(im).polygon([tuple(q) for q in outline], fill=1)
         ins = ndi.binary_dilation(np.asarray(im), iterations=wall)
-        for r in blocked:                       # 大塊的房間、書架也不能蓋過去
-            ins[max(int(r["y"]) + wall, 0):int(r["y"] + r["h"]) - wall, max(int(r["x"]) + wall, 0):int(r["x"] + r["w"]) - wall] = False
+        for r in blocked:                       # 大塊的房間、書架、挑空也不能蓋過去
+            if "path" in r:
+                bm = _I.new("1", im.size, 0)
+                _D.Draw(bm).polygon([tuple(q) for q in r["path"]], fill=1)
+                ins &= ~ndi.binary_erosion(np.asarray(bm), iterations=wall)
+            else:
+                ins[max(int(r["y"]) + wall, 0):int(r["y"] + r["h"]) - wall, max(int(r["x"]) + wall, 0):int(r["x"] + r["w"]) - wall] = False
         integ = np.pad(ins.astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
     else:
         integ = None
@@ -1299,7 +1585,7 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
                     continue
                 bb = bbox(rects[i][0], rects[j][0])
                 u = union_area([rects[i][0], rects[j][0]])
-                if u / area(bb) < fill - 0.15:
+                if u / area(bb) < (fills or {}).get(ids[rects[i][1]], fill) - 0.15:
                     continue
                 cands.append((area(bb) - u, i, j, bb))
         cands.sort(key=lambda c: c[0])
@@ -1315,7 +1601,7 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
                     break
                 bb = nb
             u = union_area([rects[m][0] for m in members])
-            if u / area(bb) < fill:
+            if u / area(bb) < (fills or {}).get(ids[k], fill):
                 continue
             if conflict(bb, k, [rects[m][0] for m in members]):
                 continue
@@ -1557,12 +1843,17 @@ def build_floors(code, preview=None):
             pts, tables = detect_color_cells(a, fl["colors"], fl.get("splits", ()))
         elif fl["detector"] == "template":
             pts, tables = detect_chairs_template(a, plan["chair_templates"])
+        elif fl["detector"] == "lines":
+            pts, tables = detect_chairs_lines(a)
+            pts = [p for p in pts if any(inside(p, r) for _z, r in fl["zones"])]   # 線條圖雜訊多：只取閱覽區內的
+            tables = [t for t in tables if any(inside((t["x"] + t["w"] / 2, t["y"] + t["h"] / 2), r) for _z, r in fl["zones"])
+                      and not any(inside((t["x"] + t["w"] / 2, t["y"] + t["h"] / 2), e) for e in fl.get("exclude", []))]
         else:
             pts, tables = detect_table_chairs(a)
         pts = [p for p in pts if not any(inside(p, e) for e in fl.get("exclude", []))]
         pts += [tuple(p) for p in fl.get("extra_seats", [])]
         tables += [dict(t) for t in fl.get("extra_tables", [])]
-        voids = []
+        voids = [list(map(tuple, v)) for v in fl.get("voids", [])]
         outline = fl.get("outline") or detect_outline(a, top=fl.get("top", 262), dark=fl.get("dark_walls", False),
                                                       doors=fl.get("doors", ()), voids=voids)
         ox = min(p[0] for p in outline) - 16
@@ -1583,7 +1874,12 @@ def build_floors(code, preview=None):
                           "w": 12, "h": 12, "rect": k})
 
         def shift(r):
-            return {**r, "x": int(r["x"] - ox), "y": int(r["y"] - oy)}
+            r = {**r, "x": int(r["x"] - ox), "y": int(r["y"] - oy)}
+            if "path" in r:
+                r["path"] = [[int(x - ox), int(y - oy)] for x, y in r["path"]]
+            if "label_at" in r:
+                r["label_at"] = [int(r["label_at"][0] - ox), int(r["label_at"][1] - oy)]
+            return r
 
         sch = {
             "outline": [[int(x - ox), int(y - oy)] for x, y in outline],
@@ -1618,9 +1914,8 @@ def build_floors(code, preview=None):
         polys = region_polygons({sec["id"]: [(s["x"], s["y"]) for s in seats if s["zone"] in sec["zones"]] for sec in secs},
                                 width, height, outline=sch["outline"],
                                 blocked=[r for r in sch["rooms"] + sch["shelves"] if r["w"] * r["h"] >= 12000]
-                                + [{"x": min(x for x, _ in v), "y": min(y for _, y in v),
-                                    "w": max(x for x, _ in v) - min(x for x, _ in v),
-                                    "h": max(y for _, y in v) - min(y for _, y in v)} for v in sch.get("voids", [])])
+                                + [{"path": v} for v in sch.get("voids", [])],
+                                fills={f"{fl['id']}-{sec['label']}": sec["fill"] for sec in fl["sections"] if "fill" in sec})
         for b, sec in zip(built, secs):
             poly, tag = polys[sec["id"]]
             xs, ys = [q[0] for q in poly], [q[1] for q in poly]
