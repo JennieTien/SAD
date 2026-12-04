@@ -1495,8 +1495,145 @@ def auto_blocks(seats, pad=34):
 DOT = 9      # 總覽圖座位圓點半徑（r=7）再留一點
 
 
+def _seg_dist(p, a, b):
+    """點 p 到線段 ab 的距離。"""
+    ax, ay, bx, by, px, py = a[0], a[1], b[0], b[1], p[0], p[1]
+    dx, dy = bx - ax, by - ay
+    L = dx * dx + dy * dy
+    t = 0 if L == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / L))
+    return ((ax + t * dx - px) ** 2 + (ay + t * dy - py) ** 2) ** 0.5
+
+
+def _inside_poly(p, poly):
+    x, y, c = p[0], p[1], False
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            c = not c
+    return c
+
+
+def _self_intersects(poly):
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c, d = poly[j], poly[(j + 1) % n]
+            d1, d2, d3, d4 = cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d)
+            if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and d1 and d2 and d3 and d4:
+                return True
+    return False
+
+
+def _area(poly):
+    return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1])) / 2
+
+
+def _clip_halfplane(poly, a, b, inside):
+    """Sutherland–Hodgman：用直線 ab 切多邊形，留下 inside(點) 為真的那一側。"""
+    def side(p):
+        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    sgn = 1 if side(inside) > 0 else -1
+    res = []
+    for p, q in zip(poly, poly[1:] + poly[:1]):
+        sp, sq = side(p) * sgn, side(q) * sgn
+        if sp >= 0:
+            res.append(p)
+        if (sp >= 0) != (sq >= 0):
+            t = sp / (sp - sq)
+            res.append((round(p[0] + t * (q[0] - p[0])), round(p[1] + t * (q[1] - p[1]))))
+    return res
+
+
+def simplify_outlines(out, groups, W, H, allowed, gap=10, margin=10, outline=None):
+    """區域外框去掉不必要的轉角：反覆試著拿掉一個頂點（前後兩點直接連線，可以是斜線），
+    每次挑面積變化最小、而且仍然合格的：
+    - 往內切（面積變小）：每個座位離邊界的距離不能比 margin（或原本的距離）更小；
+    - 往外長（面積變大）：多出來的三角形要在館內可放的範圍（allowed）內，而且離別區至少 gap px；
+    - 不能自我交叉。標籤位置改放在新外框內離邊界最遠的地方。"""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from scipy import ndimage as ndi
+
+    def raster(poly, size, off=(0, 0)):
+        im = Image.new("1", size, 0)
+        ImageDraw.Draw(im).polygon([(x - off[0], y - off[1]) for x, y in poly], fill=1)
+        return np.asarray(im)
+
+    diag = []                                   # 建築外牆的斜邊：區域跨出去的部分沿著斜牆切掉
+    if outline:
+        ol = [tuple(q) for q in outline]
+        for a, b in zip(ol, ol[1:] + ol[:1]):
+            if a[0] != b[0] and a[1] != b[1]:
+                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                L = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+                nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
+                inn = (mx + nx * 3, my + ny * 3) if _inside_poly((mx + nx * 3, my + ny * 3), ol) else (mx - nx * 3, my - ny * 3)
+                diag.append((a, b, inn))
+    for sid in out:
+        poly = [tuple(q) for q in out[sid][0]]
+        seats = groups[sid]
+        for a, b, inn in diag:
+            lo, hi = sorted((a[0], b[0])), sorted((a[1], b[1]))
+            if not any(lo[0] - 20 <= x <= lo[1] + 20 and hi[0] - 20 <= y <= hi[1] + 20 for x, y in poly):
+                continue
+            cut = _clip_halfplane(poly, a, b, inn)
+            if len(cut) >= 3 and abs(_area(cut)) < abs(_area(poly)) and all(_inside_poly(p, cut) for p in seats)                     and min(_seg_dist(p, a, b) for p in seats) >= 6 and not _self_intersects(cut):
+                poly = cut
+        need = [min(margin, min(_seg_dist(p, a, b) for a, b in zip(poly, poly[1:] + poly[:1]))) - 0.5 for p in seats]
+        others = np.zeros((H + 40, W + 40), bool)
+        for o in out:
+            if o != sid:
+                others |= raster(out[o][0], (W + 40, H + 40))
+        near = ndi.binary_dilation(others, iterations=gap)
+        while len(poly) > 3:
+            best = None
+            n = len(poly)
+            bx0, by0 = int(min(x for x, _ in poly)) - 2, int(min(y for _, y in poly)) - 2
+            bx1, by1 = int(max(x for x, _ in poly)) + 3, int(max(y for _, y in poly)) + 3
+            size = (bx1 - bx0, by1 - by0)
+            cur = raster(poly, size, (bx0, by0))
+            for k in range(1, 7):               # 一次拿掉連續 k 個頂點（台階一次拉成斜線）
+                if n - k < 3:
+                    break
+                for i in range(n):
+                    drop = {(i + t) % n for t in range(k)}
+                    cand = [q for t, q in enumerate(poly) if t not in drop]
+                    if _self_intersects(cand):
+                        continue
+                    a, c = poly[(i - 1) % n], poly[(i + k) % n]
+                    if not all(_inside_poly(p, cand) and _seg_dist(p, a, c) >= nd for p, nd in zip(seats, need)):
+                        continue
+                    cm = raster(cand, size, (bx0, by0))
+                    add, rem = cm & ~cur, cur & ~cm
+                    if add.any():
+                        ys, xs = np.nonzero(add)
+                        gy, gx = ys + by0, xs + bx0
+                        ok = (gy >= 0) & (gx >= 0) & (gy < near.shape[0]) & (gx < near.shape[1])
+                        if near[gy[ok], gx[ok]].any():
+                            continue
+                        if allowed is not None:
+                            ok2 = (gy < allowed.shape[0]) & (gx < allowed.shape[1]) & (gy >= 0) & (gx >= 0)
+                            outside = (~ok2).sum() + (~allowed[gy[ok2], gx[ok2]]).sum()
+                            if outside > 0.03 * len(gy) + 4:
+                                continue
+                    cost = int(add.sum() + rem.sum())
+                    if best is None or cost < best[0]:
+                        best = (cost, cand)
+            if best is None:
+                break
+            poly = best[1]
+        m = raster(poly, (W + 40, H + 40))
+        inner = ndi.distance_transform_edt(m)
+        ty, tx = np.unravel_index(np.argmax(inner), inner.shape)
+        out[sid] = ([[int(x), int(y)] for x, y in poly], [int(tx), int(ty)])
+
+
 def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, snap=40, cell=2, outline=None, blocked=(), wall=4, out_ok=0.08, out_max=1600, jog=6, fills=None):
-    """樓層總覽圖上各區的外框：由少數幾個大長方形拼成，只有大直角，互不重疊。
+    """樓層總覽圖上各區的外框：先由少數幾個大長方形拼成，再簡化成轉角很少的多邊形（可有斜邊），互不重疊。
     groups = {區 id: [(x, y), ...]}。
 
     1. 每區相鄰（link 以內）的座位先併成小長方形（外擴 pad）。
@@ -1847,15 +1984,17 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
         ty, tx = np.unravel_index(np.argmax(inner), inner.shape)
         out[sid] = ([[int((x - 1) * cell), int((y - 1) * cell)] for x, y in poly],
                     [int((tx - 1) * cell + cell / 2), int((ty - 1) * cell + cell / 2)])
-    # 檢查：只有水平垂直邊、多邊形互不重疊、每個座位都在自己區的框內
+
+    # 5. 拿掉不必要的轉角：台階狀的邊改成一條斜線（梯形、斜角都可以）
     from PIL import Image, ImageDraw
+    simplify_outlines(out, groups, W, H, ins if outline else None, outline=outline)
+
+    # 檢查：多邊形是簡單多邊形、互不重疊、每個座位都在自己區的框內
     masks = []
     for sid in ids:
         poly = out[sid][0]
-        for k in range(len(poly)):
-            a_, b_ = poly[k - 1], poly[k]
-            if a_[0] != b_[0] and a_[1] != b_[1]:
-                sys.exit(f"{sid} 區外框有斜邊")
+        if _self_intersects(poly):
+            sys.exit(f"{sid} 區外框自我交叉")
         im = Image.new("1", (W + 40, H + 40), 0)
         ImageDraw.Draw(im).polygon([(x + 20, y + 20) for x, y in poly], fill=1)
         masks.append(np.asarray(im))

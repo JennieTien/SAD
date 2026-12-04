@@ -448,7 +448,7 @@ with sync_playwright() as p:
             floor_av += p3.evaluate("[...document.querySelectorAll('.section-card b.num')].reduce((a, b) => a + Number(b.textContent), 0)")
         check(f"{short}各層：卡片、總覽區域與座位點都只顯示本層", all(ok_floors), str(ok_floors))
         check(f"{short}各層空位合計＝館內空位", floor_av == so["available"], f"{floor_av}/{so['available']}")
-        # 總覽圖的分區外框：只有水平、垂直邊，且互不重疊（逐層用格點檢查）
+        # 總覽圖的分區外框：互不重疊（逐層用格點檢查），轉角不多（可以是斜邊）
         def poly_mask(poly, w, h, step=4):
             inside = set()
             for gy in range(0, h, step):
@@ -458,16 +458,16 @@ with sync_playwright() as p:
                 for a_, b_ in zip(xs[::2], xs[1::2]):
                     inside.update((gx, gy) for gx in range(int(a_ // step) * step, int(b_) + 1, step) if a_ <= gx + step / 2 <= b_)
             return inside
-        rect_ok, overlap = True, 0
+        most, overlap = 0, 0
         for f in sfloors:
             seen = set()
             for x in (x for x in ssecs if x["floor"] == f["id"]):
                 poly = x["outlines"][0]
-                rect_ok &= all(p_[0] == q[0] or p_[1] == q[1] for p_, q in zip(poly, poly[1:] + poly[:1]))
+                most = max(most, len(poly))
                 m = poly_mask(poly, f["width"], f["height"])
                 overlap += len(seen & m)
                 seen |= m
-        check(f"{short}總覽圖分區外框都是直角、互不重疊", rect_ok and overlap == 0, f"rect={rect_ok} overlap={overlap}")
+        check(f"{short}總覽圖分區外框互不重疊、轉角不多（≤ 12）", most <= 12 and overlap == 0, f"最多 {most} 個轉角，重疊 {overlap}")
         p3.click(f'.floor-tab[data-floor="{shot_floor}"]')
         p3.screenshot(path=str(OUT / f"d-{tag}-floor.png"), full_page=True)
         axe(p3, f"{short}選擇樓層與區域（桌機）")
