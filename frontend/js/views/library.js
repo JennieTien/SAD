@@ -532,6 +532,7 @@ function schematicSvg(p) {
     ? `<ellipse class="sv-table" cx="${t.x + t.w / 2}" cy="${t.y + t.h / 2}" rx="${t.w / 2}" ry="${t.h / 2}"/>`
     : rect(t, 'sv-table', 3))).join('');
   const labels = (sc.labels || []).map((l) => text(l.x, l.y, l.text, { size: l.size || 18, cls: `sv-label${l.kind ? ' sv-label-' + l.kind : ''}`, vertical: l.vertical })).join('');
+  const voids = (sc.voids || []).map((v) => `<polygon class="sv-void" points="${pts(v)}"/>`).join('');   // 館內挖空（天井）
 
   // 分區圖沒有外牆輪廓，改用 floors（各切塊的範圍）當地板：先畫所有切塊的粗框線，再把地板蓋上去，
   // 相鄰切塊之間的接縫就被蓋掉，只留下整體外框（例如 L 形）
@@ -542,7 +543,7 @@ function schematicSvg(p) {
   const outline = sc.outline ? `<polygon class="sv-outline" points="${pts(sc.outline)}"/>` : '';
   return `<svg class="schematic" viewBox="0 0 ${p.width} ${p.height}" role="img" aria-label="${esc(p.title)}座位示意圖">
     ${floor}
-    ${areas}${rooms}${shelves}${tables}
+    ${areas}${rooms}${shelves}${tables}${voids}
     ${outline}
     ${labels}
   </svg>`;

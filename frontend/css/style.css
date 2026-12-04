@@ -589,6 +589,7 @@ main:focus { outline: none; }
 .sv-room { fill: var(--sv-room); stroke: var(--sv-line); stroke-width: 1.5; }
 .sv-room-seminar { fill: var(--sv-seminar); }
 .sv-room-service { fill: var(--sv-service); }
+.sv-void { fill: var(--surface-3); stroke: var(--sv-wall); stroke-width: 5; stroke-linejoin: round; }   /* 館內挖空（天井）：與外牆外同色 */
 .sv-area-quiet { fill: var(--sv-quiet); stroke: var(--sv-quiet-line); stroke-width: 1.5; stroke-dasharray: 8 6; }
 .sv-shelf { fill: var(--sv-shelf); }
 .sv-table { fill: var(--sv-table); }

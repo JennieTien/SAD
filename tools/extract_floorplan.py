@@ -284,6 +284,134 @@ PLANS = {
             },
         ],
     },
+    "social": {
+        "title": "綜院圖書館",
+        # 多樓層（B1、1F、2F），座標為原圖像素。椅子用樣板比對找（同一個椅子圖示轉不同方向），圓桌另外找白色圓形。
+        # blank：圖例、標題等不是平面圖的部分，先塗白再偵測。座位編號整館連續：B1 → 1F → 2F。
+        "chair_templates": [
+            {"image": "social-1f.png", "box": (626, 130, 642, 152), "thr": 0.6, "scales": (0.75, 0.9, 1.0, 1.25)},  # 一般椅子
+            {"image": "social-1f.png", "box": (875, 857, 890, 883), "thr": 0.6, "dark": True},                    # 電腦區深灰實心椅
+        ],
+        "floors": [
+            {
+                "id": "B1", "name": "B1", "image": "social-b1.png", "detector": "template",
+                "desc": "期刊合訂本與中文書庫，書庫間的閱覽桌",
+                "dark_walls": True, "courtyard": False, "top": 0,
+                "blank": [(690, 720, 1130, 1090), (1650, 1100, 1870, 1160), (1290, 1160, 1700, 1225), (0, 1380, 2000, 1552)],
+                "exclude": [(572, 676, 598, 700)],     # 書架角，不是椅子
+                # 緊貼桌緣或書架的椅子比對分數不夠（約 0.55，門檻再低會誤判書架角）：直接寫位置
+                "extra_seats": [(694, 551), (694, 581), (694, 611), (694, 641),
+                                (811, 522), (811, 552), (811, 582), (811, 612), (811, 642),
+                                (1104, 530), (1104, 620)],
+                "zones": [
+                    ("B1 西北閱覽區", (220, 260, 620, 312)),
+                    ("B1 中央閱覽區", (640, 495, 885, 665)),
+                    ("B1 中央閱覽區", (1035, 500, 1120, 645)),
+                    ("B1 東北閱覽區", (1035, 255, 1120, 450)),
+                    ("B1 東北閱覽區", (1435, 270, 1525, 400)),
+                    ("B1 德法俄文期刊室", (1305, 815, 1405, 890)),
+                ],
+                "labels": [
+                    {"x": 1270, "y": 350, "text": "中文書庫", "size": 30},
+                    {"x": 385, "y": 800, "text": "期刊合訂本", "size": 30},
+                    {"x": 1420, "y": 760, "text": "德法俄文期刊", "size": 22},
+                ],
+                "sections": [
+                    {"label": "A", "name": "西北閱覽區", "color": "purple", "zones": ["B1 西北閱覽區"],
+                     "desc": "中文書庫北側靠牆的長桌"},
+                    {"label": "B", "name": "中央閱覽區", "color": "blue", "zones": ["B1 中央閱覽區"],
+                     "desc": "中文期刊合訂本旁、書庫之間的閱覽桌"},
+                    {"label": "C", "name": "東北閱覽區", "color": "green", "zones": ["B1 東北閱覽區"],
+                     "desc": "中文書庫東北側的閱覽桌"},
+                    {"label": "D", "name": "德法俄文期刊室", "color": "red", "zones": ["B1 德法俄文期刊室"],
+                     "desc": "德法俄文期刊合訂本室內的閱覽桌"},
+                ],
+            },
+            {
+                "id": "1F", "name": "1F", "image": "social-1f.png", "detector": "template",
+                "desc": "入口樓層：期刊、新書、參考書與電腦檢索室",
+                "dark_walls": True, "courtyard": False, "top": 0,
+                "doors": [(1830, 565, 1840, 662)],        # 出入口
+                "blank": [(0, 0, 2000, 52), (0, 80, 150, 500), (150, 340, 212, 500), (240, 85, 345, 145),
+                          (1850, 585, 2000, 640), (220, 930, 450, 1175), (1135, 1080, 1420, 1137), (0, 1200, 2000, 1520)],
+                "exclude": [
+                    (1390, 690, 1560, 750),    # 流通櫃台（館員座位）
+                    (755, 560, 965, 720),      # 沙發區：樣板比對不準，改用下面的位置
+                    (1060, 325, 1102, 525),    # 讀報區：同上
+                ],
+                "extra_seats": [
+                    (817, 585), (857, 585), (897, 585), (939, 622), (939, 661), (780, 641),   # 沙發區
+                    (817, 697), (857, 697), (898, 697),
+                    (1084, 346), (1084, 385), (1084, 464), (1084, 506),                       # 讀報區
+                ],
+                "zones": [
+                    ("1F 西北閱覽區", (600, 100, 935, 285)),
+                    ("1F 東北閱覽區", (1290, 100, 1600, 285)),
+                    ("1F 中央閱覽區", (540, 320, 1110, 720)),
+                    ("1F 西南閱覽區", (250, 500, 725, 935)),
+                    ("1F 檢索室", (1340, 310, 1592, 552)),
+                    ("1F 網路資源檢索室", (858, 798, 1112, 1165)),
+                ],
+                "labels": [
+                    {"x": 1110, "y": 190, "text": "期刊區", "size": 30},
+                    {"x": 1550, "y": 880, "text": "館員辦公室", "size": 30},
+                    {"x": 1475, "y": 715, "text": "流通櫃台", "size": 22},
+                    {"x": 1710, "y": 615, "text": "出入口", "size": 22},
+                    {"x": 1030, "y": 425, "text": "讀報區", "size": 20, "vertical": True},
+                ],
+                "sections": [
+                    {"label": "A", "name": "西北閱覽區", "color": "purple", "zones": ["1F 西北閱覽區"],
+                     "desc": "主題書展旁的閱覽桌"},
+                    {"label": "B", "name": "東北閱覽區", "color": "blue", "zones": ["1F 東北閱覽區"],
+                     "desc": "日文、西文期刊之間的閱覽桌"},
+                    {"label": "C", "name": "中央閱覽區", "color": "pink", "zones": ["1F 中央閱覽區"],
+                     "desc": "西文新書旁的圓桌、沙發區與讀報區"},
+                    {"label": "D", "name": "西南閱覽區", "color": "green", "zones": ["1F 西南閱覽區"],
+                     "desc": "中文新書、中文參考書旁的閱覽桌"},
+                    {"label": "E", "name": "檢索室", "color": "red", "zones": ["1F 檢索室"],
+                     "desc": "檢索室內的電腦座位（需先劃位）"},
+                    {"label": "F", "name": "網路資源檢索室", "color": "amber", "zones": ["1F 網路資源檢索室"],
+                     "desc": "網路資源檢索室內的電腦座位"},
+                ],
+            },
+            {
+                "id": "2F", "name": "2F", "image": "social-2f.png", "detector": "template",
+                "desc": "西文書庫樓層，東側有圓桌區與研討室",
+                "dark_walls": True, "courtyard": False, "top": 0,
+                "doors": [(1310, 693, 1400, 701)],        # 圓桌區下方的門
+                "blank": [(500, 118, 755, 182), (90, 238, 160, 345), (240, 238, 308, 345),
+                          (1715, 360, 1770, 475), (1140, 1035, 1230, 1080), (0, 1300, 2000, 1495)],
+                "exclude": [
+                    (1555, 300, 1705, 560),    # 研討室（另外借用，不算座位）
+                    (980, 725, 1245, 885),     # 書架之間的空隙
+                ],
+                # 比對分數不夠的椅子（帶扶手的單人椅、長桌北側）：直接寫位置
+                "extra_seats": [(438, 254), (600, 255), (565, 824), (597, 824), (629, 824), (661, 824)],
+                "zones": [
+                    ("2F 北側閱覽區", (330, 228, 1030, 420)),
+                    ("2F 東北閱覽區", (1085, 222, 1560, 470)),
+                    ("2F 圓桌區", (1240, 470, 1545, 692)),
+                    ("2F 南側閱覽區", (540, 805, 820, 985)),
+                ],
+                "labels": [
+                    {"x": 700, "y": 360, "text": "西文書庫", "size": 30},
+                    {"x": 1360, "y": 110, "text": "西文書庫", "size": 30},
+                    {"x": 380, "y": 900, "text": "西文書庫", "size": 30},
+                    {"x": 1630, "y": 430, "text": "研討室", "size": 24},
+                ],
+                "sections": [
+                    {"label": "A", "name": "北側閱覽區", "color": "purple", "zones": ["2F 北側閱覽區"],
+                     "desc": "北側靠牆的單人座位"},
+                    {"label": "B", "name": "東北閱覽區", "color": "blue", "zones": ["2F 東北閱覽區"],
+                     "desc": "西文書庫東北側的閱覽桌"},
+                    {"label": "C", "name": "圓桌區", "color": "pink", "zones": ["2F 圓桌區"],
+                     "desc": "研討室旁的圓桌"},
+                    {"label": "D", "name": "南側閱覽區", "color": "green", "zones": ["2F 南側閱覽區"],
+                     "desc": "西文書庫南側的長桌"},
+                ],
+            },
+        ],
+    },
 }
 
 # 簡化示意圖：相鄰（間隙 ≤ SHELF_GAP）的書架合成一塊，但合併後的範圍不能蓋到座位（含 SEAT_PAD 邊距）
@@ -739,6 +867,77 @@ def detect_table_chairs(a, top=ZZ_TOP):
     return uniq, [{"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0} for x0, y0, x1, y1 in tables]
 
 
+def _ncc(D, t):
+    """正規化交叉相關（FFT）：D 為整張圖（深色 = 大），t 為樣板。回傳與 D 同大小的相關係數。"""
+    import numpy as np
+    from scipy.signal import fftconvolve
+
+    t = t - t.mean()
+    n = t.size
+    num = fftconvolve(D, t[::-1, ::-1], mode="same")
+    ones = np.ones_like(t)
+    s1 = fftconvolve(D, ones, mode="same")
+    s2 = fftconvolve(D * D, ones, mode="same")
+    var = np.maximum(s2 - s1 * s1 / n, 1e-6)
+    return num / (np.sqrt(var) * np.sqrt((t * t).sum()))
+
+
+def detect_chairs_template(a, templates, nms=11):
+    """綜院：椅子的畫法都一樣（同一個圖示轉不同方向），用樣板比對找出來。
+    templates = [{"image", "box", "thr", "scales", "dark"}]：從平面圖上截一張椅子當樣板，轉 8 個方向（每 45°）、
+    數種大小，取相關係數超過 thr 的局部最大值。dark=True（電腦區深灰實心椅）旁邊有純黑（牆）的不算。
+    圓桌另外找：白色圓形，東西南北各一張椅子。回傳 (椅子 [(x, y)], 桌子 [{x,y,w,h}])。"""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage as ndi
+
+    gray = a.mean(axis=2)
+    D = 255 - gray
+    black = ndi.binary_dilation(gray < 40, iterations=4)
+    colored = ndi.binary_dilation(a.max(axis=2) - a.min(axis=2) > 40, iterations=3)   # 椅子是灰白色，旁邊是彩色的是書架角
+    score = np.full(D.shape, -1.0)
+    for t in templates:
+        src = Image.open(FLOORPLAN_DIR / t["image"]).convert("L")
+        tpl0 = src.crop(t["box"])
+        fill = int(np.median(np.asarray(tpl0)))
+        for sc in t.get("scales", (1.0,)):
+            base = tpl0.resize((round(tpl0.width * sc), round(tpl0.height * sc)), Image.BILINEAR)
+            for ang in range(0, 360, 45):
+                tt = base.rotate(ang, resample=Image.BILINEAR, expand=True, fillcolor=fill)
+                r = _ncc(D, 255 - np.asarray(tt).astype(float)) - t["thr"]
+                if t.get("dark"):
+                    r[black] = -9
+                r[colored] = -9
+                np.maximum(score, r, out=score)
+    pk = (score == ndi.maximum_filter(score, size=nms)) & (score >= 0)
+    ys, xs = np.nonzero(pk)
+    chairs = [(float(x), float(y)) for x, y in zip(xs, ys)]
+
+    # 桌子：白色、四邊有框線的長方形；圓桌：白色圓形（填滿率約 π/4）
+    white = (a.min(axis=2) >= 245)
+    lab, _ = ndi.label(white)
+    tables, rounds = [], []
+    for i, sl in enumerate(ndi.find_objects(lab), 1):
+        y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+        h, w = y1 - y0, x1 - x0
+        if min(w, h) < 10 or w * h > 7000:
+            continue
+        fr = (lab[sl] == i).mean()
+        if fr >= 0.88 and w * h >= 150:
+            tables.append({"x": int(x0), "y": int(y0), "w": int(w), "h": int(h)})
+        elif 0.72 <= fr <= 0.84 and abs(w - h) <= 4 and w >= 36:
+            rounds.append(((x0 + x1) / 2, (y0 + y1) / 2, (w + h) / 4))
+    for cx, cy, r in rounds:
+        d = r + 7
+        chairs += [(cx - d, cy), (cx + d, cy), (cx, cy - d), (cx, cy + d)]
+        tables.append({"x": int(cx - r), "y": int(cy - r), "w": int(2 * r), "h": int(2 * r), "round": True})
+    uniq = []
+    for x, y in chairs:                       # 樣板與圓桌重複找到的同一張椅子只算一次
+        if all(abs(x - u[0]) > 9 or abs(y - u[1]) > 9 for u in uniq):
+            uniq.append((x, y))
+    return uniq, tables
+
+
 def detect_color_cells(a, colors, splits=(), top=ZZ_TOP):
     """B1：座位是有顏色的格子（格子裡有白色編號，格子之間是 1px 的灰色線）。
     先用閉運算把文字補起來，再扣掉灰色分隔線，每一塊就是一個座位；面積是一般格子好幾倍的（分隔線不明顯）依面積拆開。
@@ -792,15 +991,19 @@ def detect_color_cells(a, colors, splits=(), top=ZZ_TOP):
     return cells, tables
 
 
-def detect_outline(a, top=262):
-    """建築外框：灰色的厚牆圍起來的範圍，描成多邊形（輪廓追蹤 + Douglas-Peucker 簡化）。"""
+def detect_outline(a, top=262, dark=False, doors=(), voids=None):
+    """建築外框：厚牆（灰色；dark=True 為黑色）圍起來的範圍，描成多邊形（輪廓追蹤 + Douglas-Peucker 簡化）。
+    doors：牆上的缺口（門口），先畫成牆再找。voids 給一個 list 時，館內被牆圍起來的大塊空白（挖空、天井）
+    也描成多邊形放進去。"""
     import numpy as np
     from scipy import ndimage as ndi
 
     H, W, _ = a.shape
     mx, mn = a.max(axis=2), a.min(axis=2)
-    wall = (mx - mn <= 20) & (mn >= 80) & (mx <= 205)
+    wall = (mx - mn <= 20) & (mx <= 60) if dark else (mx - mn <= 20) & (mn >= 80) & (mx <= 205)
     wall = ndi.binary_opening(wall, structure=np.ones((4, 4)))
+    for x0, y0, x1, y1 in doors:
+        wall[y0:y1, x0:x1] = True
     wall = ndi.binary_closing(wall, iterations=3)
     free = ~wall
     free[:top] = False
@@ -808,6 +1011,18 @@ def detect_outline(a, top=262):
     border = set(np.unique(np.concatenate([lab[top, :], lab[-1, :], lab[top:, 0], lab[top:, -1]]))) - {0}
     inside_ = ~np.isin(lab, list(border))
     inside_[:top] = False
+    if voids is not None:
+        lab2, n2 = ndi.label(inside_ & free)
+        sizes2 = ndi.sum(inside_ & free, lab2, range(1, n2 + 1))
+        floor_id = int(np.argmax(sizes2)) + 1
+        for i, sl in enumerate(ndi.find_objects(lab2), 1):
+            comp = lab2[sl] == i
+            if i == floor_id or comp.sum() < 8000 or (mn[sl][comp] >= 250).mean() < 0.9:
+                continue
+            m = np.zeros_like(inside_)
+            m[sl] = comp
+            m = ndi.binary_dilation(m, iterations=3)
+            voids.append(trace_polygon(m, eps=4))
     inside_ = ndi.binary_fill_holes(inside_)
     lab, n = ndi.label(inside_)
     sizes = ndi.sum(inside_, lab, range(1, n + 1))
@@ -876,7 +1091,7 @@ def detect_courtyard(a, top=ZZ_TOP):
     return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
 
 
-def detect_shelves_any(a, seats, avoid=(), top=ZZ_TOP):
+def detect_shelves_any(a, seats, avoid=(), top=ZZ_TOP, plants=True):
     """書架：有顏色（非地板色、非灰色）的細長方塊。avoid 裡的範圍（中庭、座位格）不算。"""
     import numpy as np
     from scipy import ndimage as ndi
@@ -884,7 +1099,8 @@ def detect_shelves_any(a, seats, avoid=(), top=ZZ_TOP):
     mx, mn = a.max(axis=2), a.min(axis=2)
     colored = (mx - mn >= 18) & (np.abs(a - np.array(ZZ_BG)).max(axis=2) > 14)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    colored &= ~((g > r + 25) & (g > b + 25) & (g < 200))     # 植物
+    if plants:
+        colored &= ~((g > r + 25) & (g > b + 25) & (g < 200))     # 植物
     colored[:top] = False
     colored = ndi.binary_closing(colored, iterations=1)
     lab, n = ndi.label(colored)
@@ -1154,7 +1370,7 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
         return list(comp.values())
 
     def bridges(A, B, w):
-        """A、B 之間的帶子（寬至少 w）：回傳 [(長方形, 長度, 寬度)]。"""
+        """A、B 之間的帶子（寬至少 w）：回傳 [([長方形...], 長度, 寬度)]。"""
         res = []
         for ax in (0, 1):                       # ax=0：上下相對（直的帶子）；ax=1：左右相對（橫的帶子）
             lo, hi = (0, 2) if ax == 0 else (1, 3)
@@ -1171,7 +1387,26 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
             if s1 <= s0:
                 continue
             br = [b0, s0, b1, s1] if ax == 0 else [s0, b0, s1, b1]
-            res.append((br, s1 - s0, b1 - b0))
+            res.append(([br], s1 - s0, b1 - b0))
+        if not res:                             # 斜對角：兩塊最近的角之間放一個方塊，或走 L 形
+            ww = w or 2 * pad
+            right, below = B[0] >= A[2], B[1] >= A[3]
+            gx0, gx1 = (A[2], B[0]) if right else (B[2], A[0])
+            gy0, gy1 = (A[3], B[1]) if below else (B[3], A[1])
+            L = (gx1 - gx0) + (gy1 - gy0)
+            res.append(([[gx0 - ww, gy0 - ww, gx1 + ww, gy1 + ww]], L, ww))
+            # 先橫後直：A 靠 B 那一側的橫帶，接 B 靠 A 那一側的直帶
+            hy = [A[3] - ww, A[3]] if below else [A[1], A[1] + ww]
+            hx = [A[2] - ww, B[0] + ww] if right else [B[2] - ww, A[0] + ww]
+            vx = [B[0], B[0] + ww] if right else [B[2] - ww, B[2]]
+            vy = [hy[0], B[1] + ww] if below else [B[3] - ww, hy[1]]
+            res.append(([[hx[0], hy[0], hx[1], hy[1]], [vx[0], vy[0], vx[1], vy[1]]], L, ww))
+            # 先直後橫
+            vx = [A[2] - ww, A[2]] if right else [A[0], A[0] + ww]
+            vy = [A[3] - ww, B[1] + ww] if below else [B[3] - ww, A[1] + ww]
+            hy = [B[1], B[1] + ww] if below else [B[3] - ww, B[3]]
+            hx = [vx[0], B[0] + ww] if right else [B[2] - ww, vx[1]]
+            res.append(([[vx[0], vy[0], vx[1], vy[1]], [hx[0], hy[0], hx[1], hy[1]]], L, ww))
         return res
 
     for k in range(len(ids)):
@@ -1186,17 +1421,17 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
                         for i in comps[ca]:
                             for j in comps[cb]:
                                 A, B = rects[i][0], rects[j][0]
-                                for br, length_, width_ in bridges(A, B, w):
-                                    if conflict(br, k, [A, B]):
+                                for brs, length_, width_ in bridges(A, B, w):
+                                    if any(conflict(br, k, [A, B]) for br in brs):
                                         continue
                                     key = (length_, -width_)
                                     if best is None or key < best[0]:
-                                        best = (key, br)
+                                        best = (key, brs)
                 if best:
                     break
             if best is None:
                 break
-            rects.append([best[1], k, []])
+            rects += [[br, k, []] for br in best[1]]
     align()
 
     # 4. 聯集 → 描外框
@@ -1277,7 +1512,7 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
         m = ndi.binary_fill_holes(to_mask([r for r, kk, _ in rects if kk == k]))
         lab, n = ndi.label(m)
         if n > 1:
-            sys.exit(f"{sid} 區的長方形連不起來（{n} 塊），請調整區域劃分")
+            sys.exit(f"{sid} 區的長方形連不起來（{n} 塊），請調整區域劃分：{[[round(v) for v in r] for r, kk, _ in rects if kk == k]}")
         poly = dejog(trace_cells(m), jog / cell)
         inner = ndi.distance_transform_edt(m)
         ty, tx = np.unravel_index(np.argmax(inner), inner.shape)
@@ -1315,27 +1550,35 @@ def build_floors(code, preview=None):
         img = FLOORPLAN_DIR / fl["image"]
         if not img.exists():
             sys.exit(f"找不到 {img}")
-        a = _load_rgb(img)
+        a = _load_rgb(img).copy()
+        for x0, y0, x1, y1 in fl.get("blank", []):  # 圖例、標題：塗白再偵測
+            a[y0:y1, x0:x1] = 255
         if fl["detector"] == "cells":
             pts, tables = detect_color_cells(a, fl["colors"], fl.get("splits", ()))
+        elif fl["detector"] == "template":
+            pts, tables = detect_chairs_template(a, plan["chair_templates"])
         else:
             pts, tables = detect_table_chairs(a)
         pts = [p for p in pts if not any(inside(p, e) for e in fl.get("exclude", []))]
         pts += [tuple(p) for p in fl.get("extra_seats", [])]
         tables += [dict(t) for t in fl.get("extra_tables", [])]
-        outline = detect_outline(a)
+        voids = []
+        outline = fl.get("outline") or detect_outline(a, top=fl.get("top", 262), dark=fl.get("dark_walls", False),
+                                                      doors=fl.get("doors", ()), voids=voids)
         ox = min(p[0] for p in outline) - 16
         oy = min(p[1] for p in outline) - 16
         width = max(p[0] for p in outline) - ox + 16
         height = max(p[1] for p in outline) - oy + 16
-        court = detect_courtyard(a)
-        shelves = detect_shelves_any(a, pts, avoid=([court] if court else []) + tables)
+        court = detect_courtyard(a) if fl.get("courtyard", True) else None
+        shelves = detect_shelves_any(a, pts, avoid=([court] if court else []) + tables,
+                                     top=fl.get("top", ZZ_TOP), plants=fl.get("courtyard", True))
         zones = fl["zones"]
         seats = []
+        lost = [(round(x), round(y)) for x, y in pts if not any(inside((x, y), rect) for _z, rect in zones)]
+        if lost:
+            sys.exit(f"{fl['id']}：{len(lost)} 個座位不在任何區域內：{lost}")
         for x, y in pts:
             k = next((i for i, (_z, rect) in enumerate(zones) if inside((x, y), rect)), None)
-            if k is None:
-                sys.exit(f"{fl['id']}：座位 ({x:.0f},{y:.0f}) 不在任何區域內")
             seats.append({"zone": zones[k][0], "floor": fl["id"], "x": round(x - ox), "y": round(y - oy),
                           "w": 12, "h": 12, "rect": k})
 
@@ -1346,6 +1589,8 @@ def build_floors(code, preview=None):
             "outline": [[int(x - ox), int(y - oy)] for x, y in outline],
             "areas": [{**shift(court), "kind": "garden"}] if court else [],
             "rooms": [shift(r) for r in fl.get("rooms", [])],
+            # 館內挖空（天井）：最後才畫，蓋掉合併後書架範圍超出的部分
+            "voids": [[[int(x - ox), int(y - oy)] for x, y in v] for v in voids],
             "shelves": merge_shelves([shift(r) for r in shelves], seats),
             "tables": [shift(t) for t in tables],
             "labels": [{**lb, "x": lb["x"] - ox, "y": lb["y"] - oy} for lb in fl.get("labels", [])],
@@ -1372,7 +1617,10 @@ def build_floors(code, preview=None):
         built = build_sections({"sections": secs}, seats, sch)
         polys = region_polygons({sec["id"]: [(s["x"], s["y"]) for s in seats if s["zone"] in sec["zones"]] for sec in secs},
                                 width, height, outline=sch["outline"],
-                                blocked=[r for r in sch["rooms"] + sch["shelves"] if r["w"] * r["h"] >= 12000])
+                                blocked=[r for r in sch["rooms"] + sch["shelves"] if r["w"] * r["h"] >= 12000]
+                                + [{"x": min(x for x, _ in v), "y": min(y for _, y in v),
+                                    "w": max(x for x, _ in v) - min(x for x, _ in v),
+                                    "h": max(y for _, y in v) - min(y for _, y in v)} for v in sch.get("voids", [])])
         for b, sec in zip(built, secs):
             poly, tag = polys[sec["id"]]
             xs, ys = [q[0] for q in poly], [q[1] for q in poly]
