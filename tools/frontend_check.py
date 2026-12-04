@@ -305,16 +305,16 @@ with sync_playwright() as p:
     sc_after = p3.evaluate("(() => { const s = document.getElementById('planScroll'); return [s.scrollLeft, s.scrollTop]; })()")
     check("即時更新重畫後保留平面圖位置", sc_before == sc_after, f"{sc_before} → {sc_after}")
 
-    # 切換為列表並記住（列表只列該區座位）
-    p3.click('[data-view="grid"]')
-    p3.wait_for_selector(".seat-grid")
-    p3.reload()
-    p3.wait_for_selector(".seat-grid")
-    n_grid = p3.evaluate("document.querySelectorAll('.seat-grid [data-seat]').length")
-    b_count = len(next(x for x in secs if x["id"] == "B")["seats"])
-    check("切換成列表並於重新整理後保留，列表只列該區", p3.query_selector("#planScroll") is None and n_grid == b_count, f"{n_grid}/{b_count}")
-    p3.click('[data-view="plan"]')
-    p3.wait_for_selector("#planScroll .plan")
+    # 只有平面圖，沒有「列表」切換；四區預設縮放比例相同（標記在畫面上一樣大）
+    check("商院只有平面圖（沒有列表切換）", p3.query_selector('[data-view]') is None)
+    zooms = []
+    for sec in secs:
+        p3.goto(BASE + f"/#/libraries/{commerce['library_id']}?section={sec['id']}")
+        p3.wait_for_selector(".plan .pseat")
+        zooms.append(p3.inner_text("#zoomLabel"))
+    check("四區預設縮放相同", len(set(zooms)) == 1, str(zooms))
+    sizes = p3.evaluate("[...new Set([...document.querySelectorAll('.plan .pseat')].map(b => Math.round(b.getBoundingClientRect().width)))]")
+    check("同一區所有座位標記一樣大", len(sizes) == 1, str(sizes))
 
     # 資料庫與平面圖不一致（例如沒有重建 seed）→ 改用方格並提示
     def fake_plan(route):

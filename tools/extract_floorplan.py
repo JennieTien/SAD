@@ -375,6 +375,73 @@ def relayout(out_seats, shapes, floors, labels, margin=24):
     return seats2, shapes2, floors2, labels2, width, height
 
 
+def union_outline(rects):
+    """把幾個長方形合併後的外框描成多邊形（相連的長方形變成一個框，例如 L 形）。"""
+    xs = sorted({v for r in rects for v in (r[0], r[2])})
+    ys = sorted({v for r in rects for v in (r[1], r[3])})
+    cov = {(i, j) for i in range(len(xs) - 1) for j in range(len(ys) - 1)
+           if any(r[0] <= xs[i] and xs[i + 1] <= r[2] and r[1] <= ys[j] and ys[j + 1] <= r[3] for r in rects)}
+    edges = {}
+    for i, j in cov:                    # 順時針方向的邊界線段：起點 → 終點
+        x0, x1, y0, y1 = xs[i], xs[i + 1], ys[j], ys[j + 1]
+        if (i, j - 1) not in cov: edges[(x0, y0)] = (x1, y0)
+        if (i + 1, j) not in cov: edges[(x1, y0)] = (x1, y1)
+        if (i, j + 1) not in cov: edges[(x1, y1)] = (x0, y1)
+        if (i - 1, j) not in cov: edges[(x0, y1)] = (x0, y0)
+    polys = []
+    while edges:
+        start = next(iter(edges))
+        poly, p = [start], edges.pop(start)
+        while p != start:
+            poly.append(p)
+            p = edges.pop(p)
+        # 去掉共線的中間點
+        clean = [q for k, q in enumerate(poly)
+                 if not ((poly[k - 1][0] == q[0] == poly[(k + 1) % len(poly)][0])
+                         or (poly[k - 1][1] == q[1] == poly[(k + 1) % len(poly)][1]))]
+        polys.append([list(q) for q in clean])
+    return polys
+
+
+def place_labels(labels, seats, floors, size_default=18, pad=12):
+    """區域名稱不要壓到或貼著座位：重疊時在附近找一個空位置（離座位至少 pad px）。"""
+    half = SEAT_MARK / 2 + pad
+    seat_boxes = [(st["x"] - half, st["y"] - half, st["x"] + half, st["y"] + half) for st in seats]
+
+    def box(x, y, lb):
+        size = lb.get("size", size_default)
+        n = len(lb["text"])
+        w, h = (size * 1.4, size * n * 1.1) if lb.get("vertical") else (size * n * 1.1, size * 1.4)
+        return (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+
+    def hit(b, others):
+        return any(b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3] for o in others)
+
+    bx0, by0 = min(f["x"] for f in floors), min(f["y"] for f in floors)
+    bx1, by1 = max(f["x"] + f["w"] for f in floors), max(f["y"] + f["h"] for f in floors)
+
+    def on_floor(b):            # 文字可以放在切塊之間的空白，只要在整區範圍內
+        return bx0 + 6 <= b[0] and b[2] <= bx1 - 6 and by0 + 6 <= b[1] and b[3] <= by1 - 6
+
+    placed = []
+    out = []
+    for lb in labels:
+        best = None
+        for r in range(0, 160, 4):                       # 由近到遠找：上下優先，再左右
+            cands = [(0, -r), (0, r), (-r, 0), (r, 0), (-r, -r), (r, -r), (-r, r), (r, r)] if r else [(0, 0)]
+            ok = next(((lb["x"] + dx, lb["y"] + dy) for dx, dy in cands
+                       if on_floor(box(lb["x"] + dx, lb["y"] + dy, lb))
+                       and not hit(box(lb["x"] + dx, lb["y"] + dy, lb), seat_boxes + placed)), None)
+            if ok:
+                best = ok
+                break
+        if best is None:
+            continue            # 附近找不到夠寬的空白就不放（上方已有區域名稱），避免文字貼著座位
+        placed.append(box(*best, lb))
+        out.append({**lb, "x": round(best[0]), "y": round(best[1])})
+    return out
+
+
 def build_sections(plan, seats, sch):
     """依 PLANS[code]["sections"] 切出各區的平面圖（座標為分區圖自己的座標）。"""
     sections = []
@@ -423,11 +490,13 @@ def build_sections(plan, seats, sch):
                     shapes[key].append(item)
         floors = [{"x": to[0], "y": to[1], "w": src[2] - src[0], "h": src[3] - src[1]} for src, to in blocks]
         out_seats, shapes, floors, labels, width, height = relayout(out_seats, shapes, floors, sec.get("labels", []))
+        labels = place_labels(labels, out_seats, floors)
         sections.append({
             "id": sec["id"], "name": sec["name"], "desc": sec["desc"], "color": sec["color"],
             "zones": sec["zones"],
-            # 總覽圖上可點選的範圍（原圖座標）
+            # 總覽圖上可點選的範圍（原圖座標）；outlines 是合併後的外框，相連的切塊畫成一個框
             "regions": [list(src) for src, _ in blocks],
+            "outlines": union_outline([src for src, _ in blocks]),
             "width": width, "height": height, "marker": SEAT_MARK,
             "seats": out_seats,
             "schematic": {"floors": floors, **shapes, "labels": labels},

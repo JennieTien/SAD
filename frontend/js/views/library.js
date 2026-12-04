@@ -49,7 +49,6 @@ export async function mount(el, { state, params }) {
     if (a.id) return { sel: `#${a.id}`, caret: a.selectionStart ?? null };
     if (a.dataset.filter) return { sel: `[data-filter="${a.dataset.filter}"]` };
     if (a.dataset.seat) return { sel: `[data-seat="${a.dataset.seat}"]` };
-    if (a.dataset.view) return { sel: `[data-view="${a.dataset.view}"]` };
     if (a.dataset.zoom) return { sel: `[data-zoom="${a.dataset.zoom}"]` };
     if (a.dataset.section) return { sel: `.section-card[data-section="${a.dataset.section}"]` };
     return null;
@@ -90,7 +89,8 @@ export async function mount(el, { state, params }) {
     if (scroll) el.querySelector('.seatmap-card')?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
 
-  const usePlan = () => !!plan && !planIssue && viewMode() === 'plan' && !isPicking();
+  // 有平面圖的館只用平面圖（沒有平面圖或資料對不上時才用方格圖）
+  const usePlan = () => !!plan && !planIssue && !isPicking();
 
   function draw() {
     const fk = focusKey();
@@ -174,10 +174,6 @@ export async function mount(el, { state, params }) {
         ${planIssue ? `<p class="note small">${esc(planIssue)}</p>` : ''}
         ${plan && !planIssue && !picking ? `
         <div class="plan-bar">
-          <div class="seg-toggle" role="group" aria-label="座位圖顯示方式">
-            <button type="button" class="seg-btn${usePlan() ? ' active' : ''}" data-view="plan" aria-pressed="${usePlan()}">平面圖</button>
-            <button type="button" class="seg-btn${usePlan() ? '' : ' active'}" data-view="grid" aria-pressed="${!usePlan()}">列表</button>
-          </div>
           ${usePlan() ? `<div class="zoom-ctl" role="group" aria-label="縮放平面圖">
             <button type="button" class="icon-btn" data-zoom="out" aria-label="縮小">−</button>
             <span class="zoom-label num" id="zoomLabel"></span>
@@ -212,10 +208,6 @@ export async function mount(el, { state, params }) {
     const input = el.querySelector('#seatSearch');
     input.addEventListener('input', () => { searchText = input.value; });
     el.querySelector('#seatSearchForm').addEventListener('submit', (e) => { e.preventDefault(); searchSeat(input.value); });
-    el.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
-      setViewMode(b.dataset.view);
-      draw();
-    }));
     el.querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
       const z = b.dataset.zoom;
       if (z === 'in') applyZoom(nextZoom(zoom, +1));
@@ -282,7 +274,9 @@ export async function mount(el, { state, params }) {
   // 放得下時放大到符合寬度（最多 200%）；整館圖在桌機上縮小到符合寬度；
   // 手機至少 100%（標記約 20px，手指好點），超出的部分用捲動查看
   function defaultZoom(width) {
-    const fit = (width - 4) / viewPlan().width;
+    // 分區圖：用「最寬的那一區」決定比例，四區的座位標記在畫面上一樣大
+    const widest = curSection() ? Math.max(...sections().map((s) => s.width)) : viewPlan().width;
+    const fit = (width - 4) / widest;
     if (fit >= 1) return Math.min(fit, ZOOMS[ZOOMS.length - 1]);
     return width >= 700 && fit >= 0.5 ? fit : 1;
   }
@@ -538,7 +532,7 @@ function sectionPicker(p, secs, seats, sectionOfNo, mySeatNo, libId) {
     const cy = (big[1] + big[3]) / 2;
     return `<a class="ov-region sec-${sec.color}" href="#/libraries/${libId}?section=${sec.id}" data-section="${sec.id}"
         aria-label="${sec.id} 區 ${esc(sec.name)}，空位 ${c.available} ／ ${c.total}">
-      ${sec.regions.map(([x0, y0, x1, y1]) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="8"/>`).join('')}
+      ${(sec.outlines || []).map((poly) => `<polygon points="${poly.map(([x, y]) => `${x},${y}`).join(' ')}"/>`).join('')}
       <g class="ov-tag" transform="translate(${cx} ${cy})">
         <circle r="44"/><text dominant-baseline="central" text-anchor="middle">${sec.id}</text>
       </g>
@@ -617,9 +611,6 @@ function enableDragPan(sc) {
   sc.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
 }
 
-const VIEW_KEY = 'seatView';
-function viewMode() { try { return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'plan'; } catch { return 'plan'; } }
-function setViewMode(v) { try { localStorage.setItem(VIEW_KEY, v); } catch { /* 無痕模式 */ } }
 
 function statTile(label, value, status, sub = '') {
   return `<div class="stat-tile"><span class="stat-label"><i class="dot st-bg-${status}"></i>${label}</span>
