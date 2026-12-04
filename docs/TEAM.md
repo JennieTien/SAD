@@ -39,8 +39,8 @@
 
 | 優先 | 工作 | 驗收標準 |
 |---|---|---|
-| 🔴 | **座位配置匯入工具**：寫一支 `python -m app.import_seats seats.csv`，可從 CSV（館別、座位編號、區域、列、欄）匯入或更新座位，取代目前的示範排列 | 提供一份範例 CSV；匯入後座位圖正確顯示；座位編號重複時報錯且不寫入任何資料 |
-| 🔴 | **正式環境 QR token**：seed 目前用固定亂數種子產生 token（方便測試）。新增指令 `python -m app.seed --regen-qr`，以 `secrets` 重新產生所有 token | 執行後每個 token 不同且不可預測；舊 token 掃描回傳 404 |
+| 🔴 ✅ | **座位配置匯入工具**（已完成，見 [member-a](member-a/README.md)）：寫一支 `python -m app.import_seats seats.csv`，可從 CSV（館別、座位編號、區域、列、欄）匯入或更新座位，取代目前的示範排列 | 提供一份範例 CSV；匯入後座位圖正確顯示；座位編號重複時報錯且不寫入任何資料 |
+| 🔴 ✅ | **正式環境 QR token**（已完成）：seed 目前用固定亂數種子產生 token（方便測試）。新增指令 `python -m app.seed --regen-qr`，以 `secrets` 重新產生所有 token | 執行後每個 token 不同且不可預測；舊 token 掃描回傳 404 |
 | 🟡 | **停用座位**：`seat.is_active` 欄位已存在但沒有操作介面。新增館員 API `POST /api/admin/seats/:id/active`（啟用／停用，例如座位損壞） | 停用的座位不出現在座位圖、不能入座；有人使用中的座位不可停用（回傳 409） |
 | 🟡 | **資料庫備份說明**：在 README 補上 SQLite 備份與還原步驟（`sqlite3 seats.db ".backup ..."`） | 實際操作一次備份與還原 |
 | ⚪ | **PostgreSQL 版本**：評估把 `db.py` 改成可切換 PostgreSQL，觸發器改寫為 PL/pgSQL | 寫成評估文件即可，不一定要實作 |
@@ -49,13 +49,13 @@
 ### 3. 負責的測試
 
 - 🔴 維護 `tests/test_acceptance.py` 中：T1、T1b、T1c、T6、T7、T7b、T8、T8b、`test_away_timer_is_server_side_and_survives_reload`、`test_leave_and_return_flows`、`test_libraries_are_isolated`、`test_qr_sit`。
-- 🔴 上面每一項新功能都要補測試（例如匯入 CSV 時座位編號重複、停用座位後入座失敗）。
+- 🔴 上面每一項新功能都要補測試（例如匯入 CSV 時座位編號重複、停用座位後入座失敗）。✅ 已完成：[test_member_a.py](../backend/tests/test_member_a.py)
 
 ### 4. 報告產出
 
-- 🔴 **ER Diagram**（含所有資料表、PK/FK、唯一限制標註）。
-- 🔴 **座位狀態圖（State Diagram）**：Available → Occupied → Away → Flagged → Ended 的所有轉換與觸發條件。
-- 🔴 **循序圖（Sequence Diagram）**：「換座」流程（前端 → API → services → DB，含 409 SWITCH_REQUIRED 與確認後重送）。
+- 🔴 ✅ **ER Diagram**（含所有資料表、PK/FK、唯一限制標註）。→ [diagrams.md](member-a/diagrams.md)
+- 🔴 **座位狀態圖（State Diagram）**：Available → Occupied → Away → Flagged → Ended 的所有轉換與觸發條件。✅ → [diagrams.md](member-a/diagrams.md)
+- 🔴 **循序圖（Sequence Diagram）**：「換座」流程（前端 → API → services → DB，含 409 SWITCH_REQUIRED 與確認後重送）。✅ → [diagrams.md](member-a/diagrams.md)
 - 🟡 資料字典（每個欄位的型別、意義、限制）。
 
 ### 5. 展示時負責
