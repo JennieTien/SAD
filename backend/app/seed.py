@@ -33,7 +33,7 @@ DEMO_ACCOUNTS = [
 LIBRARIES = [
     ("zhongzheng", "中正圖書館", 48, 8, 12, 9, 3),
     ("daxian", "達賢圖書館", 36, 6, 7, 6, 2),
-    ("commerce", "商院圖書館", 30, 6, 5, 4, 1),
+    ("commerce", "商學院圖書館", 30, 6, 5, 4, 1),
     ("law", "法學院圖書館", 24, 6, 6, 3, 1),
     ("social", "綜院圖書館", 24, 6, 8, 2, 1),
 ]
@@ -355,7 +355,7 @@ def _populate_discussion(conn, now: datetime) -> dict:
         "source, status_note, created_at, updated_at) VALUES (?, ?, ?, ?, '10:00', '12:00', 'confirmed', 'group', ?, ?, ?)",
         (room_id, a, gid, date_str, "示範資料：模擬館員已確認預約", _iso(formed_at), _iso(formed_at + timedelta(hours=3))))
     for i, (sender, text) in enumerate([
-        (a, "大家好！成團了，我們週六 10 點在商院討論室 1 見。"),
+        (a, "大家好！成團了，我們週六 10 點在商學院討論室 1 見。"),
         (b, "好的～我會帶去年的考古題。"),
         (c, "我負責整理積分技巧的筆記。"),
         (a, "場地館員已經確認了，到時候見！"),

@@ -100,7 +100,7 @@ def test_rooms_are_labelled_as_mock_data(client, who, lib):
     data = res.json()
     assert data["data_source"] == "mock" and data["is_live"] is False and "測試資料" in data["notice"]
     libs = {r["library_name"] for r in data["rooms"]}
-    assert libs == {"中正圖書館", "達賢圖書館", "商院圖書館", "綜院圖書館"}
+    assert libs == {"中正圖書館", "達賢圖書館", "商學院圖書館", "綜院圖書館"}
     r = data["rooms"][0]
     for key in ("room_no", "room_name", "capacity", "date", "free_ranges", "booking_status", "open_for_group"):
         assert key in r
