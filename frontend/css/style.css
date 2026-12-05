@@ -561,7 +561,8 @@ main:focus { outline: none; }
 .seat.st-away { background: var(--seat-away); color: var(--seat-away-ink); border-color: var(--seat-away-line); border-style: dashed; }
 .seat.st-away.overdue { background: var(--seat-report); color: var(--seat-report-ink); border-color: var(--seat-report-line); border-style: solid; box-shadow: none; }
 .seat.st-flagged { background: var(--seat-flag); color: var(--seat-flag-ink); border-color: var(--seat-flag-line); }
-.seat.dim { background: var(--surface-3); color: var(--text-2); border: 2px dotted var(--border-strong); box-shadow: none; }
+/* 篩選時淡化：要蓋過「可檢舉」(.st-away.overdue) 等更具體的狀態色 */
+.seat.dim, .seat.dim.overdue { background: var(--surface-3); color: var(--text-2); border: 2px dotted var(--border-strong); box-shadow: none; }
 
 /* 座位標記：分區圖上每個標記一樣大（30px × 縮放比例） */
 .pseat {
@@ -581,7 +582,7 @@ main:focus { outline: none; }
 .pseat.st-flagged { background: var(--seat-flag); color: var(--seat-flag-ink); border-color: var(--seat-flag-line); border-style: double; border-width: 3px; }
 .pseat.mine { outline: 2.5px solid var(--primary); outline-offset: 2px; z-index: 2; }
 .pseat.mine::after { content: "我"; position: absolute; top: -1.7em; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--on-primary); font-size: 10px; padding: 1px 5px; border-radius: 999px; white-space: nowrap; letter-spacing: 0; }
-.pseat.dim { background: var(--seat-dim); color: var(--seat-dim-ink); border: 1px dotted var(--seat-dim-line); box-shadow: none; }
+.pseat.dim, .pseat.dim.overdue, .plan:not(.show-no) .pseat.dim { background: var(--seat-dim); color: var(--seat-dim-ink); border: 1px dotted var(--seat-dim-line); box-shadow: none; }
 .pseat.found { animation: seat-found 0.6s ease-in-out 3; z-index: 5; }
 /* 縮小檢視（不顯示編號）時：邊框改細、待回座改實線，避免變成一圈圈的雜訊 */
 .plan:not(.show-no) .pseat { border-width: 1px; }
