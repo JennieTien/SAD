@@ -392,8 +392,8 @@ def test_report_missing_session(client, users):
 
 def test_libraries_are_isolated(client, users, conn):
     libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
-    assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商院圖書館", "法學院圖書館", "綜院圖書館"]
-    expected = {"中正圖書館": (48, 12, 9), "達賢圖書館": (36, 7, 6), "商院圖書館": (30, 5, 4),
+    assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商學院圖書館", "法學院圖書館", "綜院圖書館"]
+    expected = {"中正圖書館": (48, 12, 9), "達賢圖書館": (36, 7, 6), "商學院圖書館": (30, 5, 4),
                 "法學院圖書館": (24, 6, 3), "綜院圖書館": (24, 8, 2)}
     all_ids = set()
     for l in libs:
