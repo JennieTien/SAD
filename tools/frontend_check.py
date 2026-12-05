@@ -215,13 +215,13 @@ with sync_playwright() as p:
     p3.wait_for_selector(".section-card")
     p3.screenshot(path=str(OUT / "d-library.png"), full_page=True)
 
-    # ---------------- 商院平面圖座位圖：先選區域，再看該區平面圖
-    commerce = next(l for l in libs if l["name"] == "商院圖書館")
+    # ---------------- 商學院平面圖座位圖：先選區域，再看該區平面圖
+    commerce = next(l for l in libs if l["name"] == "商學院圖書館")
     plan = p3.evaluate("fetch('/floorplans/commerce.json').then(r=>r.json())")
     secs = plan["sections"]
     p3.goto(BASE + f"/#/libraries/{commerce['library_id']}")
     p3.wait_for_selector(".section-card")
-    check("商院先顯示選擇區域（卡片與總覽圖各 4 區）",
+    check("商學院先顯示選擇區域（卡片與總覽圖各 4 區）",
           p3.locator(".section-card").count() == len(secs) == 4 and p3.locator(".ov-region").count() == 4)
     check("分區座位數合計＝平面圖座位數＝總座位數",
           sum(len(x["seats"]) for x in secs) == len(plan["seats"]) == commerce["total_seats"],
@@ -311,7 +311,7 @@ with sync_playwright() as p:
     check("即時更新重畫後保留平面圖位置", sc_before == sc_after, f"{sc_before} → {sc_after}")
 
     # 只有平面圖，沒有「列表」切換；四區預設縮放比例相同（標記在畫面上一樣大）
-    check("商院只有平面圖（沒有列表切換）", p3.query_selector('[data-view]') is None)
+    check("商學院只有平面圖（沒有列表切換）", p3.query_selector('[data-view]') is None)
     zooms = []
     for sec in secs:
         p3.goto(BASE + f"/#/libraries/{commerce['library_id']}?section={sec['id']}")

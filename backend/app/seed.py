@@ -5,7 +5,7 @@
 
 注意：
 - 座位數量、編號與區域來自各館平面圖；座位狀態分布來自企畫書示範數據，不代表館內即時狀況。
-- 中正圖書館（B1、2F、3F、4F）、達賢圖書館（2F、3F、4F、5F、7F）、綜院圖書館（B1、1F、2F）、法學院圖書館（2F）與商院圖書館的座位來自實際平面圖
+- 中正圖書館（B1、2F、3F、4F）、達賢圖書館（2F、3F、4F、5F、7F）、綜院圖書館（B1、1F、2F）、法學院圖書館（2F）與商學院圖書館的座位來自實際平面圖
   （frontend/floorplans/<code>.json，由 tools/extract_floorplan.py 從平面圖擷取），座位數、編號、區域與平面圖一致。
 - 使用固定亂數種子，每次重建結果一致，方便團隊對照測試。
 """
@@ -62,11 +62,11 @@ def _floorplan_library(code, name, avail_ratio, away_ratio, flagged):
 
 # (code, 名稱, 座位總數, 座位圖欄數, 空位, 暫離, 待回座)
 # 空位 / 暫離為企畫書示範數據；待回座與使用中由本 seed 合理分配，總和等於座位總數。
-# 五館的座位數都來自平面圖，空位與暫離沿用企畫書的比例（中正 12/48、9/48；達賢 7/36、6/36；商院 5/30、4/30；法學院 6/24、3/24；綜院 8/24、2/24）。
+# 五館的座位數都來自平面圖，空位與暫離沿用企畫書的比例（中正 12/48、9/48；達賢 7/36、6/36；商學院 5/30、4/30；法學院 6/24、3/24；綜院 8/24、2/24）。
 LIBRARIES = [
     _floorplan_library("zhongzheng", "中正圖書館", 12 / 48, 9 / 48, 3),
     _floorplan_library("daxian", "達賢圖書館", 7 / 36, 6 / 36, 2),
-    _floorplan_library("commerce", "商院圖書館", 5 / 30, 4 / 30, 2),
+    _floorplan_library("commerce", "商學院圖書館", 5 / 30, 4 / 30, 2),
     _floorplan_library("law", "法學院圖書館", 6 / 24, 3 / 24, 1),
     _floorplan_library("social", "綜院圖書館", 8 / 24, 2 / 24, 1),
 ]
@@ -387,7 +387,7 @@ def _populate_discussion(conn, now: datetime) -> dict:
         "source, status_note, created_at, updated_at) VALUES (?, ?, ?, ?, '10:00', '12:00', 'confirmed', 'group', ?, ?, ?)",
         (room_id, a, gid, date_str, "示範資料：模擬館員已確認預約", _iso(formed_at), _iso(formed_at + timedelta(hours=3))))
     for i, (sender, text) in enumerate([
-        (a, "大家好！成團了，我們週六 10 點在商院討論室 1 見。"),
+        (a, "大家好！成團了，我們週六 10 點在商學院討論室 1 見。"),
         (b, "好的～我會帶去年的考古題。"),
         (c, "我負責整理積分技巧的筆記。"),
         (a, "場地館員已經確認了，到時候見！"),
