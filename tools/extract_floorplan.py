@@ -24,6 +24,7 @@ x, y 為椅子中心點（原圖像素），w, h 為椅子大小。座位編號�
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -1548,88 +1549,279 @@ def _clip_halfplane(poly, a, b, inside):
     return res
 
 
-def simplify_outlines(out, groups, W, H, allowed, gap=10, margin=10, outline=None):
-    """區域外框去掉不必要的轉角：反覆試著拿掉一個頂點（前後兩點直接連線，可以是斜線），
-    每次挑面積變化最小、而且仍然合格的：
-    - 往內切（面積變小）：每個座位離邊界的距離不能比 margin（或原本的距離）更小；
-    - 往外長（面積變大）：多出來的三角形要在館內可放的範圍（allowed）內，而且離別區至少 gap px；
-    - 不能自我交叉。標籤位置改放在新外框內離邊界最遠的地方。"""
+def simplify_outlines(out, groups, W, H, allowed, to_mask, trace, cell, outline=None, voids=(), gap=10, margin=6, pad=14,
+                      grow=1.6):
+    """把各區外框換成「最簡單、合格」的形狀，乾淨俐落：
+    依序試：一個長方形 → 兩個長方形（L、T 形）→ 三個長方形（U、Z 形）→ 原本拼出來的直角外框。
+    跨過建築斜牆或挑空斜邊的部分沿著斜邊切掉（變成梯形），除此之外不出現斜線。
+    合格：自己的座位都在框內（離邊界 ≥ margin）、不含別區座位、不碰別區（間隔 gap）、
+    幾乎不超出館內可放範圍（allowed）、面積不超過原本外框的 grow 倍（不要框進一大片空地）。
+    同樣合格時挑轉角最少、再來面積最小的。標籤放在外框內離邊界最遠的地方。"""
     import numpy as np
     from PIL import Image, ImageDraw
     from scipy import ndimage as ndi
 
-    def raster(poly, size, off=(0, 0)):
+    size = (W + 4, H + 4)
+
+    def raster(poly):
         im = Image.new("1", size, 0)
-        ImageDraw.Draw(im).polygon([(x - off[0], y - off[1]) for x, y in poly], fill=1)
+        ImageDraw.Draw(im).polygon([tuple(q) for q in poly], fill=1)
         return np.asarray(im)
 
-    diag = []                                   # 建築外牆的斜邊：區域跨出去的部分沿著斜牆切掉
+    def edge_info(a, b):
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        L = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+        nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
+        return (mx + nx * 3, my + ny * 3), (mx - nx * 3, my - ny * 3)
+
+    # 斜邊：建築外框的斜牆（留在館內那一側）、挑空的斜邊（留在挑空外那一側）
+    diag = []
     if outline:
         ol = [tuple(q) for q in outline]
         for a, b in zip(ol, ol[1:] + ol[:1]):
             if a[0] != b[0] and a[1] != b[1]:
-                mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-                L = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
-                nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
-                inn = (mx + nx * 3, my + ny * 3) if _inside_poly((mx + nx * 3, my + ny * 3), ol) else (mx - nx * 3, my - ny * 3)
-                diag.append((a, b, inn))
-    for sid in out:
-        poly = [tuple(q) for q in out[sid][0]]
-        seats = groups[sid]
+                p1, p2 = edge_info(a, b)
+                diag.append((a, b, p1 if _inside_poly(p1, ol) else p2))
+    for v in voids:
+        vv = [tuple(q) for q in v]
+        for a, b in zip(vv, vv[1:] + vv[:1]):
+            if a[0] != b[0] and a[1] != b[1]:
+                p1, p2 = edge_info(a, b)
+                diag.append((a, b, p2 if _inside_poly(p1, vv) else p1))
+
+    def side(a, b, p):
+        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+
+    def tidy(poly):
+        res = []                                 # 去掉重複點與共線點
+        for q in poly:
+            q = (int(round(q[0])), int(round(q[1])))
+            if not res or q != res[-1]:
+                res.append(q)
+        while len(res) > 1 and res[0] == res[-1]:
+            res.pop()
+        changed = True
+        while changed and len(res) >= 3:
+            changed = False
+            for k in range(len(res)):
+                a_, b_, c_ = res[k - 1], res[k], res[(k + 1) % len(res)]
+                if (b_[0] - a_[0]) * (c_[1] - b_[1]) == (b_[1] - a_[1]) * (c_[0] - b_[0]):
+                    res.pop(k)
+                    changed = True
+                    break
+        return res if len(res) >= 3 else None
+
+    def clip_diag(poly):
         for a, b, inn in diag:
-            lo, hi = sorted((a[0], b[0])), sorted((a[1], b[1]))
-            if not any(lo[0] - 20 <= x <= lo[1] + 20 and hi[0] - 20 <= y <= hi[1] + 20 for x, y in poly):
+            sg = 1 if side(a, b, inn) > 0 else -1
+            lo_x, hi_x = sorted((a[0], b[0]))
+            lo_y, hi_y = sorted((a[1], b[1]))
+            if not any(side(a, b, q) * sg < 0 and lo_x - 4 <= q[0] <= hi_x + 4 and lo_y - 4 <= q[1] <= hi_y + 4
+                       for q in poly):
                 continue
-            cut = _clip_halfplane(poly, a, b, inn)
-            if len(cut) >= 3 and abs(_area(cut)) < abs(_area(poly)) and all(_inside_poly(p, cut) for p in seats)                     and min(_seg_dist(p, a, b) for p in seats) >= 6 and not _self_intersects(cut):
-                poly = cut
-        need = [min(margin, min(_seg_dist(p, a, b) for a, b in zip(poly, poly[1:] + poly[:1]))) - 0.5 for p in seats]
-        others = np.zeros((H + 40, W + 40), bool)
+            poly = _clip_halfplane(list(poly), a, b, inn)
+            if len(poly) < 3:
+                return None
+        return tidy(poly)
+
+    def union_poly(rects):
+        m = to_mask(rects)
+        if ndi.label(m)[1] != 1:
+            return None
+        return tidy([((x - 1) * cell, (y - 1) * cell) for x, y in trace(m)])
+
+    def bbox(pts):
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        return [min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad]
+
+    def chain(rs, axis):
+        """沿 axis 排好的長方形，相鄰兩塊沒接上時，把窄的那塊延伸過去接上；另一軸沒有重疊就接不起來。"""
+        rs = [list(r) for r in rs]
+        o = 1 - axis
+        for k in range(len(rs) - 1):
+            r1, r2 = rs[k], rs[k + 1]
+            if min(r1[o + 2], r2[o + 2]) - max(r1[o], r2[o]) < 2 * pad:
+                return None
+            if r1[axis + 2] < r2[axis]:
+                if r1[o + 2] - r1[o] <= r2[o + 2] - r2[o]:
+                    r1[axis + 2] = r2[axis]
+                else:
+                    r2[axis] = r1[axis + 2]
+        return rs
+
+    def split(seats, axis, cs):
+        bounds = [-1e9] + cs + [1e9]
+        return [[p for p in seats if lo < p[axis] <= hi] for lo, hi in zip(bounds, bounds[1:])]
+
+    def shapes(seats, base):
+        cands = [[bbox(seats)]]
+        for axis in (0, 1):
+            vals = sorted(set(round(p[axis]) for p in seats))
+            cuts = [(vals[k] + vals[k + 1]) / 2 for k in range(len(vals) - 1) if vals[k + 1] - vals[k] >= 24]
+            for c1 in cuts:
+                rs = chain([bbox(g) for g in split(seats, axis, [c1])], axis)
+                if rs:
+                    cands.append(rs)
+            for a_ in range(len(cuts)):
+                for b_ in range(a_ + 1, len(cuts)):
+                    rs = chain([bbox(g) for g in split(seats, axis, [cuts[a_], cuts[b_]])], axis)
+                    if rs:
+                        cands.append(rs)
+        polys = []
+        for rs in cands:
+            pg = union_poly(rs)
+            if pg:
+                polys.append(pg)
+        # 斜放的座位：用水平、垂直加上一個斜向（座位排列的方向或斜牆的方向）的邊圍起來（凸多邊形，六角形或梯形）
+        angs = set()
+        if len(seats) >= 3:
+            xs_, ys_ = np.array([p[0] for p in seats], float), np.array([p[1] for p in seats], float)
+            cov = np.cov(np.vstack([xs_ - xs_.mean(), ys_ - ys_.mean()]))
+            w_, v_ = np.linalg.eigh(cov)
+            pca = round(float(np.degrees(np.arctan2(v_[1, -1], v_[0, -1]))) % 180)
+            angs |= {(pca + k) % 180 for k in (-10, -5, 0, 5, 10)}
+        for a_, b_, _ in diag:
+            angs.add(round(float(np.degrees(np.arctan2(b_[1] - a_[1], b_[0] - a_[0]))) % 180))
+        for ang in angs:
+            if min(ang % 90, 90 - ang % 90) < 15:      # 接近水平垂直：長方形就夠了
+                continue
+            t = np.radians(ang)
+            d = (np.cos(t), np.sin(t))
+            nrm = [(-d[1], d[0]), (d[1], -d[0])]
+            for ns in ([(1, 0), (-1, 0), (0, 1), (0, -1)] + nrm,
+                       [(1, 0), (-1, 0), (0, 1), (0, -1)] + nrm + [d, (-d[0], -d[1])],
+                       nrm + [d, (-d[0], -d[1])]):          # 最後一個：斜放的長方形（平行四邊形帶狀）
+                pg = [(-10, -10), (W + 10, -10), (W + 10, H + 10), (-10, H + 10)]
+                for n in ns:
+                    off = max(n[0] * p[0] + n[1] * p[1] for p in seats) + pad
+                    # 半平面 n·x <= off：取線上兩點與內側一點
+                    q0 = (n[0] * off, n[1] * off)
+                    a_ = (q0[0] - n[1] * 5000, q0[1] + n[0] * 5000)
+                    b_ = (q0[0] + n[1] * 5000, q0[1] - n[0] * 5000)
+                    pg = _clip_halfplane(pg, a_, b_, (q0[0] - n[0] * 10, q0[1] - n[1] * 10))
+                    if len(pg) < 3:
+                        break
+                pg = tidy(pg) if len(pg) >= 3 else None
+                if pg:
+                    polys.append(pg)
+        polys.append(tidy(base))
+        res = []
+        for pg in polys:
+            if not pg:
+                continue
+            res.append(pg)
+            cp = clip_diag(pg)
+            if cp and cp != pg:
+                res.append(cp)
+        return res
+
+    masks = {sid: raster(out[sid][0]) for sid in out}
+    done = {}
+    done_pg = {}
+    for sid in sorted(out, key=lambda k: -len(groups[k])):
+        seats = groups[sid]
+        others = np.zeros(masks[sid].shape, bool)
         for o in out:
             if o != sid:
-                others |= raster(out[o][0], (W + 40, H + 40))
+                others |= done[o] if o in done else masks[o]
         near = ndi.binary_dilation(others, iterations=gap)
-        while len(poly) > 3:
-            best = None
-            n = len(poly)
-            bx0, by0 = int(min(x for x, _ in poly)) - 2, int(min(y for _, y in poly)) - 2
-            bx1, by1 = int(max(x for x, _ in poly)) + 3, int(max(y for _, y in poly)) + 3
-            size = (bx1 - bx0, by1 - by0)
-            cur = raster(poly, size, (bx0, by0))
-            for k in range(1, 7):               # 一次拿掉連續 k 個頂點（台階一次拉成斜線）
-                if n - k < 3:
-                    break
-                for i in range(n):
-                    drop = {(i + t) % n for t in range(k)}
-                    cand = [q for t, q in enumerate(poly) if t not in drop]
-                    if _self_intersects(cand):
+        oseats = [p for o in out if o != sid for p in groups[o]]
+        ref = masks[sid].sum()
+        base = tidy(out[sid][0])
+        best = None
+        dbg = os.environ.get("DEBUG_OUTLINE") == sid
+        opolys = {o: done_pg.get(o, out[o][0]) for o in out if o != sid}
+        if dbg:
+            print("      seats", sorted((round(p[0]), round(p[1])) for p in seats))
+            print("      others", opolys)
+
+        def check(pg):
+            if _self_intersects(pg):
+                return "交叉", None, 0
+            edges = list(zip(pg, pg[1:] + pg[:1]))
+            if not all(_inside_poly(p, pg) and min(_seg_dist(p, a, b) for a, b in edges) >= margin for p in seats):
+                return "座位", None, 0
+            if any(_inside_poly(p, pg) for p in oseats):
+                return "別區座位", None, 0
+            m = raster(pg)
+            area = int(m.sum())
+            if (m & near).any():
+                return "碰別區", m, area
+            if pg != base:
+                if area > grow * ref:
+                    return "太大", m, area
+                if allowed is not None:
+                    al = np.zeros_like(m)
+                    h_, w_ = min(allowed.shape[0], m.shape[0]), min(allowed.shape[1], m.shape[1])
+                    al[:h_, :w_] = allowed[:h_, :w_]
+                    if (m & ~al).sum() > 0.03 * area:
+                        return "超出", m, area
+            return None, m, area
+
+        def dodge(pg, m):
+            """碰到別區：沿著別區某一條邊（往外留 gap）把這一塊切掉，只多一兩個轉角。"""
+            res = []
+            for o, op in opolys.items():
+                om = done[o] if o in done else masks[o]
+                if not (m & ndi.binary_dilation(om, iterations=gap)).any():
+                    continue
+                op = [tuple(q) for q in op]
+                for a, b in zip(op, op[1:] + op[:1]):
+                    L = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+                    if L < 1:
                         continue
-                    a, c = poly[(i - 1) % n], poly[(i + k) % n]
-                    if not all(_inside_poly(p, cand) and _seg_dist(p, a, c) >= nd for p, nd in zip(seats, need)):
-                        continue
-                    cm = raster(cand, size, (bx0, by0))
-                    add, rem = cm & ~cur, cur & ~cm
-                    if add.any():
-                        ys, xs = np.nonzero(add)
-                        gy, gx = ys + by0, xs + bx0
-                        ok = (gy >= 0) & (gx >= 0) & (gy < near.shape[0]) & (gx < near.shape[1])
-                        if near[gy[ok], gx[ok]].any():
-                            continue
-                        if allowed is not None:
-                            ok2 = (gy < allowed.shape[0]) & (gx < allowed.shape[1]) & (gy >= 0) & (gx >= 0)
-                            outside = (~ok2).sum() + (~allowed[gy[ok2], gx[ok2]]).sum()
-                            if outside > 0.03 * len(gy) + 4:
-                                continue
-                    cost = int(add.sum() + rem.sum())
-                    if best is None or cost < best[0]:
-                        best = (cost, cand)
-            if best is None:
-                break
-            poly = best[1]
-        m = raster(poly, (W + 40, H + 40))
+                    nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
+                    mx_, my_ = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                    if _inside_poly((mx_ + nx * 3, my_ + ny * 3), op):
+                        nx, ny = -nx, -ny                  # 讓 (nx, ny) 指向別區外面
+                    off = gap + 3
+                    a2 = (a[0] + nx * off - (b[0] - a[0]) * 50, a[1] + ny * off - (b[1] - a[1]) * 50)
+                    b2 = (b[0] + nx * off + (b[0] - a[0]) * 50, b[1] + ny * off + (b[1] - a[1]) * 50)
+                    cp = _clip_halfplane(list(pg), a2, b2, (mx_ + nx * (off + 10), my_ + ny * (off + 10)))
+                    cp = tidy(cp) if len(cp) >= 3 else None
+                    if cp:
+                        res.append(cp)
+                # 或是只挖掉別區那一角（缺口跟著別區的形狀，四四方方）
+                cut = m & ~ndi.binary_dilation(om, structure=np.ones((3, 3), bool), iterations=gap + 3)
+                lab_, n_ = ndi.label(cut)
+                if n_ == 1:
+                    tp = [[int(x), int(y)] for x, y in trace_polygon(cut, eps=2.5)]
+                    for k in range(len(tp)):            # 差一兩 px 的水平、垂直邊拉正
+                        q0, q1 = tp[k - 1], tp[k]
+                        if abs(q1[0] - q0[0]) <= 2 and abs(q1[1] - q0[1]) > 6:
+                            q1[0] = q0[0]
+                        elif abs(q1[1] - q0[1]) <= 2 and abs(q1[0] - q0[0]) > 6:
+                            q1[1] = q0[1]
+                    cp = tidy([tuple(q) for q in tp])
+                    if cp:
+                        res.append(cp)
+            return res
+
+        queue = [(pg, 0) for pg in shapes(seats, base)]
+        seen = set()
+        while queue:
+            pg, depth = queue.pop(0)
+            if tuple(pg) in seen:
+                continue
+            seen.add(tuple(pg))
+            why, m, area = check(pg)
+            if dbg:
+                print("     ", len(pg), why, depth, pg if len(pg) <= 8 else "")
+            if why == "碰別區" and depth < 2 and len(pg) <= 8:
+                queue += [(cp, depth + 1) for cp in dodge(pg, m)]
+            if why:
+                continue
+            key = (len(pg), area)
+            if best is None or key < best[0]:
+                best = (key, pg, m)
+        if best is None:                        # 原本的外框（保險起見）
+            best = (None, base, masks[sid])
+        _, pg, m = best
+        done[sid] = m
+        done_pg[sid] = pg
         inner = ndi.distance_transform_edt(m)
         ty, tx = np.unravel_index(np.argmax(inner), inner.shape)
-        out[sid] = ([[int(x), int(y)] for x, y in poly], [int(tx), int(ty)])
+        out[sid] = ([[int(x), int(y)] for x, y in pg], [int(tx), int(ty)])
 
 
 def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, snap=40, cell=2, outline=None, blocked=(), wall=4, out_ok=0.08, out_max=1600, jog=6, fills=None):
@@ -1987,7 +2179,8 @@ def region_polygons(groups, width, height, pad=16, gap=16, link=34, fill=0.62, s
 
     # 5. 拿掉不必要的轉角：台階狀的邊改成一條斜線（梯形、斜角都可以）
     from PIL import Image, ImageDraw
-    simplify_outlines(out, groups, W, H, ins if outline else None, outline=outline)
+    simplify_outlines(out, groups, W, H, ins if outline else None, to_mask, trace_cells, cell, outline=outline,
+                      voids=[r["path"] for r in blocked if "path" in r])
 
     # 檢查：多邊形是簡單多邊形、互不重疊、每個座位都在自己區的框內
     masks = []
