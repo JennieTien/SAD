@@ -24,6 +24,8 @@ def me(user=Depends(get_current_user), conn=Depends(get_db)):
             "student_no_masked": mask_student_no(fresh["student_no"]),
             "role": fresh["role"],
             "auth_provider": fresh["auth_provider"],
+            "email": fresh["email"],
+            "email_verified_at": fresh["email_verified_at"],
             "violation_count": fresh["violation_count"],
             "created_at": fresh["created_at"],
         },

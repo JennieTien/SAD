@@ -8,6 +8,8 @@ import * as qrView from './views/qr.js';
 import * as scanView from './views/scan.js';
 import * as profileView from './views/profile.js';
 import * as adminView from './views/admin.js';
+import * as groupsView from './views/groups.js';
+import * as groupDetailView from './views/group-detail.js';
 
 export const state = { me: null, current: null, events: null, lastLibraryId: null };
 
@@ -18,6 +20,8 @@ const routes = [
   { re: /^#\/libraries$/, view: libraryView },
   { re: /^#\/seat\/qr\/([\w-]+)$/, view: qrView },
   { re: /^#\/scan$/, view: scanView },
+  { re: /^#\/groups\/(\d+)$/, view: groupDetailView },
+  { re: /^#\/groups(?:\/(rooms|lobby|mine|bookings))?$/, view: groupsView },
   { re: /^#\/profile(?:\/(\w+))?$/, view: profileView },
   { re: /^#\/admin(?:\/(\w+))?$/, view: adminView, admin: true },
 ];
@@ -123,6 +127,7 @@ function renderNav() {
       <nav class="nav-links" aria-label="主要導覽">
         <a class="nav-link${active(/^#\/(dashboard)?$/)}" href="#/">首頁</a>
         <a class="nav-link${active(/^#\/libraries/)}" href="${libHref}">圖書館座位</a>
+        <a class="nav-link${active(/^#\/groups/)}" href="#/groups">討論室揪團</a>
         ${isAdmin ? `<a class="nav-link${active(/^#\/admin/)}" href="#/admin">館員後台</a>`
     : `<a class="nav-link${active(/^#\/(scan|seat\/qr)/)}" href="#/scan">掃描入座</a>`}
       </nav>
@@ -140,6 +145,7 @@ function renderNav() {
             <div class="dropdown-head">${esc(u.name)}<small>${isAdmin ? '圖書館管理員' : '學生'}・${esc(u.student_no_masked)}</small></div>
             <a role="menuitem" href="#/profile">我的個人檔案</a>
             ${isAdmin ? '<a role="menuitem" href="#/admin">館員管理後台</a>' : '<a role="menuitem" href="#/profile/seat">我的座位</a><a role="menuitem" href="#/scan">掃描 QR Code 入座</a>'}
+            ${isAdmin ? '' : '<a role="menuitem" href="#/profile/groups">我的揪團</a>'}
             <a role="menuitem" href="#/profile/history">操作紀錄</a>
             <a role="menuitem" href="#/profile/reports">檢舉紀錄</a>
             <a role="menuitem" href="#/profile/notifications">通知${me.unread_notifications ? `（${me.unread_notifications}）` : ''}</a>

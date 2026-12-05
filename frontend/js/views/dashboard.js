@@ -1,5 +1,5 @@
 import { get } from '../api.js';
-import { esc, todayLong } from '../ui.js';
+import { esc, todayLong, crowdMeter } from '../ui.js';
 import { mySeatCard, bindMySeatCard } from '../components.js';
 
 export async function mount(el, { state }) {
@@ -102,6 +102,7 @@ function libCard(l, me) {
         <span class="big num">${l.available}</span><span class="muted">/ ${l.total_seats} 空位</span>
         <span class="pill tone-${l.available === 0 ? 'critical' : l.available / l.total_seats < 0.15 ? 'warn' : 'good'}">${level}</span>
       </div>
+      ${crowdMeter(l.crowd_rate)}
       <div class="stackbar" role="img" aria-label="空位 ${l.available}、使用中 ${l.occupied}、暫離 ${l.away}、待回座 ${l.flagged}">
         ${seg(l.available, 'available')}${seg(l.occupied, 'occupied')}${seg(l.away, 'away')}${seg(l.flagged, 'flagged')}
       </div>

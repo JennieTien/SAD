@@ -1,6 +1,6 @@
 # 政大圖書館座位共享與反佔位系統
 
-國立政治大學五間圖書館（中正、達賢、商院、法學院、綜院）的座位即時查詢、入座登記、暫離計時、雙人檢舉與自動釋出系統。
+國立政治大學五間圖書館（中正、達賢、商院、法學院、綜院）的座位即時查詢、入座登記、暫離計時、雙人檢舉與自動釋出系統，以及**討論室揪團**（找同學一起租借討論室、自動成團、群組聊天室）。
 
 - 後端：Python 3.11 + FastAPI，SQLite 關聯式資料庫（以交易與資料庫限制保護核心規則）
 - 前端：原生 HTML / CSS / JavaScript（ES Modules，**不需要 Node.js、不需要 build**），由後端同一個服務提供
@@ -34,11 +34,36 @@ cd backend
 python -m app.seed --reset
 ```
 
+### 座位配置匯入與 QR token（正式上線前）
+
+```bash
+cd backend
+python -m app.import_seats --export seats.csv   # 匯出目前座位配置，可用 Excel 編輯
+python -m app.import_seats seats.csv --dry-run # 預覽變更
+python -m app.import_seats seats.csv           # 匯入（任何一列錯誤就整批不寫入）
+python -m app.seed --regen-qr                  # 以 secrets 重新產生所有 QR token（舊 QR Code 失效）
+```
+
+CSV 格式與規則見 [docs/member-a/README.md](docs/member-a/README.md)，範例檔：[backend/samples/seats_law_example.csv](backend/samples/seats_law_example.csv)。
+
 也可以用館員帳號在「館員後台 → 重建示範資料」按鈕執行（僅示範模式）。
 
-### 測試帳號
+### 登入：政大信箱驗證碼
 
-登入頁有「測試帳號快速登入」按鈕，也可以輸入學號與密碼登入。密碼皆為 `nccu1234`（資料庫只儲存 PBKDF2 雜湊）。
+登入頁輸入學號（或完整的 `學號@g.nccu.edu.tw`）→ 系統寄出 6 位數驗證碼 → 輸入驗證碼即可登入，不需要密碼。第一次登入的信箱會請你填姓名並自動建立學生帳號；信箱帳號等於既有學號時，會綁定到該帳號。
+
+- 只接受 `@g.nccu.edu.tw`；驗證碼只存雜湊、10 分鐘內有效、只能用一次、錯 5 次作廢。
+- 重新寄送需間隔 60 秒；同一信箱每小時最多 5 次、同一 IP 每小時最多 20 次。
+- **沒有設定 SMTP 時（本機開發）**：不會真的寄信，驗證碼直接顯示在登入畫面（僅限 `DEMO_MODE=1`），並寫入伺服器 log。
+- **正式寄信**：設定下方 `SMTP_*` 環境變數。以政大 Google 帳號寄信為例：在該帳號開啟兩步驟驗證並建立「應用程式密碼」，然後
+
+```bash
+SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USER=寄件帳號@g.nccu.edu.tw SMTP_PASSWORD=應用程式密碼 APP_SECRET=一組固定的隨機字串 python -m uvicorn app.main:app --port 8000
+```
+
+### 測試帳號（示範模式）
+
+登入頁有「測試帳號快速登入」按鈕。學號＋密碼登入（密碼 `nccu1234`，資料庫只儲存 PBKDF2 雜湊）只在示範模式開放，供展示與自動化測試使用；`DEMO_MODE=0` 時停用。
 
 | 帳號 | 學號 | 角色 |
 |---|---|---|
@@ -58,7 +83,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**49 項全部通過**，涵蓋驗收測試 T1～T10 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**127 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ### 手機測試
 
@@ -85,6 +110,15 @@ python -m pytest -v
 7. **誤檢舉撤銷**：館員後台 → 檢舉管理 → 詳細 → 「撤銷誤檢舉」，座位由待回座恢復為暫離中，不記違規。
 8. **統計報表**：館員後台 → 統計報表。
 
+### 討論室揪團展示（約 3 分鐘）
+
+1. 任一學生 →「討論室揪團」→「尋找討論室」：依圖書館、日期、時段、人數篩選，頁面上方標示**測試資料**。
+2. 「揪團大廳」：A 加入「會計學期末小組報告討論」（seed 中已有 2/3 人）→ 立即**自動成團**，所有成員收到通知，群組聊天室開放；場地狀態為「已成團，待確認場地預約」。
+3. 在聊天室發訊息 → 用 B 或 C（無痕視窗）也看得到；重新整理後仍在。
+4. 「＋ 發起揪團」：填寫表單，討論室可指定或讓系統推薦。
+5. 館員 →「討論室揪團 → 場地預約確認」→ 確認成功（可填學校預約編號）→ 成員收到「討論室預約成功」通知。
+6. 個人檔案 →「我的揪團」：分類查看發起／參加／招募中／已成團／未成團／過去的活動（seed 中「微積分期中考衝刺」為已結束的活動，含聊天紀錄）。
+
 ---
 
 ## 專案結構
@@ -97,11 +131,14 @@ backend/
     schema.sql       資料表、唯一索引、觸發器
     db.py            連線與交易（BEGIN IMMEDIATE）
     services.py      核心商業邏輯（入座、換座、暫離、回座、離座、檢舉、自動釋出、館員操作）
-    seed.py          Seed Script（五館座位、測試帳號、目前狀態、7 天歷史資料）
+    seed.py          Seed Script（五館座位、測試帳號、目前狀態、7 天歷史資料、討論室示範資料）、QR token 重新產生
+    group_services.py 討論室揪團商業邏輯（發起、加入、自動成團、聊天、場地預約確認、排程）
+    room_gateway.py  討論室預約系統介接層（目前為 Mock；未來串接政大系統只需新增實作）
+    import_seats.py  座位配置 CSV 匯入／匯出
     clock.py         後端時鐘（測試可模擬時間經過）
     security.py      密碼雜湊、權杖、學號遮蔽
     deps.py          登入驗證與管理員權限
-    routers/         auth / libraries / sessions / reports / me / admin / events / dev
+    routers/         auth / libraries / sessions / reports / me / admin / events / dev / groups
   tests/             pytest 驗收測試
 frontend/
   index.html
@@ -113,7 +150,8 @@ frontend/
   js/app.js          路由、導覽列、即時更新、深色模式切換
   js/api.js          API 呼叫
   js/actions.js      入座／暫離／回座／離座／檢舉操作
-  js/views/          login, dashboard, library, qr, scan（相機掃描）, profile, admin
+  js/groups-ui.js    揪團卡片、我的揪團、發起揪團表單、加入／退出／取消
+  js/views/          login, dashboard, library, qr, scan（相機掃描）, profile, admin, groups, group-detail
 tools/
   frontend_check.py  前端自動走查與無障礙檢查（Playwright + Edge）
   extract_floorplan.py  從平面圖自動擷取座位位置（Pillow + SciPy）
@@ -121,6 +159,7 @@ docs/
   ARCHITECTURE.md    架構、資料庫設計、核心規則保護方式
   FRONTEND.md        學生端前端：測試案例表、錯誤訊息、Use Case、畫面流程、UI 設計說明
   TEAM.md            三人分工細節、時程、Git 流程
+  member-a/          成員 A：座位匯入說明、學習指引、ER 圖／狀態圖／循序圖
   TESTING.md         測試文件
 ```
 
@@ -136,12 +175,14 @@ docs/
 
 | Method | Path | 說明 |
 |---|---|---|
-| POST | `/api/auth/login` | 學號＋密碼登入（設定 HttpOnly cookie） |
+| POST | `/api/auth/email/request-code` | 寄送登入驗證碼 `{email}`（可只填學號） |
+| POST | `/api/auth/email/verify` | 驗證碼登入 `{email, code, name?}`（第一次登入需 `name`；設定 HttpOnly cookie） |
+| GET | `/api/auth/methods` | 可用的登入方式、信箱網域、是否已設定寄信 |
+| POST | `/api/auth/login` | 學號＋密碼登入（**僅示範模式**） |
 | POST | `/api/auth/demo-login` | 示範模式：測試帳號一鍵登入 |
 | GET | `/api/auth/demo-accounts` | 示範模式：測試帳號清單 |
 | POST | `/api/auth/logout` | 登出（刪除權杖） |
-| GET | `/api/auth/sso/nccu` | 政大 SSO（**尚未實作**，回傳 501） |
-| GET | `/api/libraries` | 五館資訊與即時統計 |
+| GET | `/api/libraries` | 五館資訊與即時統計（含使用率 `utilization`、人流量 `crowd_rate`） |
 | GET | `/api/libraries/:id/seats` | 指定館別座位與狀態（剩餘秒數由後端計算） |
 | GET | `/api/seats/qr/:token` | 由 QR Code 取得座位 |
 | POST | `/api/sessions` | 入座 `{seat_id}` 或 `{qr_token}`，換座需 `confirm_switch: true` |
@@ -164,6 +205,19 @@ docs/
 | GET | `/api/admin/logs` | 館員操作紀錄 |
 | POST | `/api/dev/sessions/:id/fast-forward` | 示範工具：時間快轉（館員＋示範模式） |
 | POST | `/api/dev/reseed` | 示範工具：重建示範資料 |
+| GET | `/api/discussion/meta` | 有討論室的圖書館、開放時間、可預約日期範圍、資料來源（`is_live=false` = 測試資料） |
+| GET | `/api/discussion/rooms` | 討論室與可預約時段；篩選 `library_id`、`date`、`start`+`end`、`min_capacity` |
+| GET | `/api/discussion/recommend` | 依館別、時段、人數推薦空閒討論室 |
+| GET | `/api/groups` | 揪團大廳；`scope=open\|all`、`library_id`、`date`、`q` |
+| POST | `/api/groups` | 發起揪團（`room_id` 省略 = 系統推薦） |
+| GET | `/api/groups/mine` | 我發起與參加的揪團 |
+| GET | `/api/groups/:id` | 揪團詳情（成員名單只給成員與館員） |
+| POST | `/api/groups/:id/join` · `/leave` · `/cancel` | 加入／退出（成團前）／取消（發起人） |
+| GET/POST | `/api/groups/:id/messages` | 群組聊天室（僅成員；`after_id` 增量讀取） |
+| GET | `/api/discussion/bookings` | 館員：成團後的場地預約申請 |
+| POST | `/api/discussion/bookings/:id/review` | 館員：`{action: "confirm" \| "reject", external_ref, note}` |
+
+揪團錯誤代碼：`409 ALREADY_JOINED`、`409 GROUP_FULL`、`409 RECRUITMENT_CLOSED`、`409 GROUP_FAILED`、`409 GROUP_CANCELLED`、`409 ROOM_TIME_CONFLICT`、`409 NO_ROOM_AVAILABLE`、`409 SCHEDULE_CONFLICT`、`409 GROUP_NOT_FORMED`、`409 CHAT_READ_ONLY`、`403 NOT_MEMBER`、`403 NOT_ORGANIZER`。
 
 錯誤代碼：`401 UNAUTHORIZED`、`403 SELF_REPORT`、`403 NOT_OWNER`、`403 STUDENT_ONLY`、`403 FORBIDDEN`、`404 SESSION_NOT_FOUND`、`404 SEAT_NOT_FOUND`、`409 DUPLICATE_REPORT`、`409 SEAT_TAKEN`、`409 SWITCH_REQUIRED`、`409 ALREADY_FLAGGED`、`409 DEADLINE_PASSED`、`409 INVALID_STATE`、`422 NOT_OVERDUE`、`422 NOT_AWAY`、`422 VALIDATION_ERROR`。
 
@@ -179,6 +233,12 @@ docs/
 | `ENABLE_SCHEDULER` | `1` | 背景排程（逾時自動釋出） |
 | `SWEEP_INTERVAL_SECONDS` | `5` | 排程檢查間隔 |
 | `COOKIE_SECURE` | `0` | 部署在 HTTPS 時設為 `1` |
+| `SMTP_HOST` | （空） | 寄信伺服器；空白 = 開發模式，不實際寄信 |
+| `SMTP_PORT` | `587` | |
+| `SMTP_USER` / `SMTP_PASSWORD` | （空） | SMTP 帳號與（應用程式）密碼 |
+| `SMTP_FROM` | 同 `SMTP_USER` | 寄件人 |
+| `SMTP_SSL` | `0` | `1` = SMTPS（port 465）；`0` = STARTTLS |
+| `APP_SECRET` | 啟動時隨機 | 驗證碼雜湊密鑰，**正式環境請設定固定值** |
 
 ---
 
@@ -215,7 +275,7 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 ### 注意事項
 
 - SQLite 版本請使用**單一 worker**。即時更新的版本號存在資料庫，多程序也能運作，但寫入併發量大時建議改用 PostgreSQL（schema 中的部分唯一索引與觸發器在 PostgreSQL 都有對應語法，需改寫 `db.py` 與觸發器）。
-- 正式上線前必須：`DEMO_MODE=0`、串接政大 SSO、重新產生所有座位的 QR token（seed 使用固定亂數種子方便測試，正式環境應改用 `secrets` 產生）。
+- 正式上線前必須：`DEMO_MODE=0`、設定 `SMTP_*` 與 `APP_SECRET`、執行 `python -m app.seed --regen-qr` 重新產生所有座位的 QR token（seed 使用固定亂數種子方便測試，token 可被預測）。
 
 ---
 
@@ -224,8 +284,11 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 | 項目 | 狀態 |
 |---|---|
 | 政大 SSO 串接 | **未實作**。已預留 `users.auth_provider` 欄位與 `/api/auth/sso/nccu` 端點（目前回傳 501）。 |
-| 各館實際平面圖 | 商院已依平面圖建立（`frontend/floorplans/commerce.*`）。其他四館取得平面圖後，用 `tools/extract_floorplan.py` 擷取座位並加入 `seed.FLOORPLAN_LIBRARIES`，見 [docs/FRONTEND.md](docs/FRONTEND.md#35-平面圖座位圖商院)。 |
+| 正式寄信 | 已實作 SMTP 寄送，但需要提供寄件帳號（例如政大 Google 帳號＋應用程式密碼）才會真的寄出；未設定時僅限示範模式在畫面顯示驗證碼。 |
+| 各館實際平面圖 | 五館皆已依平面圖建立（`frontend/floorplans/`）。座位位置以 `tools/extract_floorplan.py` 擷取，見 [docs/FRONTEND.md](docs/FRONTEND.md)；座位配置也可用 `python -m app.import_seats` 以 CSV 匯入。 |
 | 簡訊／Email 通知 | 未實作，原型階段只有站內通知與即時更新。 |
 | QR Code 圖片產生 | 館員後台可顯示 QR Code，使用 cdnjs 的 `qrcode-generator`，**需要網路**；離線時改顯示連結。 |
 | PostgreSQL | 未實作，目前使用 SQLite。 |
+| 政大討論室預約系統串接 | **未實作**。討論室、容量與既有預約皆為 seed 測試資料（頁面明確標示）。成團後場地為「待確認」，由館員人工確認；`room_gateway.py` 已預留介接層，串接後可在成團時自動確認並避免重複預約。 |
+| 法學院圖書館討論室 | 本次需求清單未列出，seed 未建立討論室；需要時在 `seed.DISCUSSION_ROOMS` 加入即可。 |
 | 前端自動化測試 | 沒有正式的前端測試框架（環境無 Node.js）。前端以無頭瀏覽器手動走過主要流程，見 TESTING.md。 |

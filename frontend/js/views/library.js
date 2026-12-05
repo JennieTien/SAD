@@ -4,7 +4,7 @@
 // 多樓層的館（plan.floors，例如中正）先選樓層（?floor=2F）再選區域；分區 id 帶樓層（?section=2F-A）。
 // 沒有平面圖或資料對不上時使用方格座位圖。
 import { get } from '../api.js';
-import { esc, STATUS, statusBadge, countdown, elapsed, fmtTime, openModal } from '../ui.js';
+import { esc, STATUS, statusBadge, countdown, elapsed, fmtTime, openModal, crowdMeter, crowdLevel } from '../ui.js';
 import { sitDown, goAway, returnSeat, leaveSeat, reportSeat } from '../actions.js';
 
 export async function mount(el, { state, params }) {
@@ -150,7 +150,7 @@ export async function mount(el, { state, params }) {
     el.innerHTML = `
       <nav class="lib-tabs" aria-label="切換圖書館">
         ${libs.map((l) => `<a class="lib-tab${l.library_id === libId ? ' active' : ''}" href="#/libraries/${l.library_id}" ${l.library_id === libId ? 'aria-current="page"' : ''}>
-          ${esc(l.name.replace('圖書館', ''))}<small>${l.available} 空位</small></a>`).join('')}
+          ${esc(l.name.replace('圖書館', ''))}<small>${l.available} 空位・人流 ${crowdLevel(l.crowd_rate).pct}%</small></a>`).join('')}
       </nav>
 
       <section class="page-head compact">
@@ -163,6 +163,7 @@ export async function mount(el, { state, params }) {
       : secs.length ? `，分為 ${secs.map((s) => s.id).join('、')} ${secs.length} 區` : ''}。`
     : '座位圖為示範排列，非館內實際平面配置。'}</p>
         </div>
+        ${crowdMeter(lib.crowd_rate)}
       </section>
 
       <div class="stat-row">
