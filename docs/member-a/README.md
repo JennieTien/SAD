@@ -94,7 +94,7 @@ CREATE UNIQUE INDEX ux_session_active_user ON seat_session(user_id) WHERE status
 
 ### Q2. `trg_session_no_reopen` 防止什麼？
 
-防止把 `ended` 的 session 改回 `occupied`／`away`／`flagged`。如果允許「復活」，可能出現：座位已經被別人使用，舊 session 又變回有效，同一座位兩筆有效紀錄（雖然部分唯一索引也會擋）；或是被系統逾時釋出、已記違規的紀錄被改回使用中，規避處罰。結束就是結束，要再使用必須新建一筆入座紀錄。
+防止把 `ended` 的 session 改回 `occupied`／`away`。如果允許「復活」，可能出現：座位已經被別人使用，舊 session 又變回有效，同一座位兩筆有效紀錄（雖然部分唯一索引也會擋）；或是被館員確認檢舉釋出、已記違規的紀錄被改回使用中，規避處罰。結束就是結束，要再使用必須新建一筆入座紀錄。
 
 ### Q3. `CHECK ((status = 'ended') = (ended_at IS NOT NULL))` 保證什麼？
 
@@ -114,21 +114,21 @@ SQLite 的一般 `BEGIN` 是延遲交易，等到第一次寫入才取得寫入�
 
 ### Q6. 為什麼每個寫入動作開頭都先呼叫 `sweep()`？
 
-背景排程每 5 秒才執行一次。假設回座期限 10:00:00 到期、排程下一次在 10:00:04 才跑，使用者在 10:00:02 按「返回座位」：如果不先 sweep，系統會讓他回座成功，等於延長了期限。先 sweep 就會先把逾期的座位釋出並記違規，然後回座請求得到 `409 DEADLINE_PASSED`。測試：`test_T7b_late_return_is_rejected_even_before_scheduler_runs`。
+背景排程每 5 秒才執行一次。sweep 負責把「暫離已滿 60 分鐘」的座位標記為已通知（寫入 `away_overdue` 紀錄並通知使用者）。動作前先 sweep，可以確保紀錄與通知的順序正確，不會因為排程還沒跑就漏掉「超時」這一步。注意：座位**不會**被 sweep 自動釋出，釋出一律由館員確認檢舉後執行（測試：`test_no_automatic_release_without_admin`）。
 
 讀取 API 則呼叫 `run_sweep()`：先用便宜的查詢判斷有沒有需要處理的資料，真的需要才開寫入交易，避免每次讀取都搶寫入鎖。
 
-### Q7. 沒有人開網頁時，逾時座位如何被釋出？
+### Q7. 沒有人開網頁時，暫離超時的使用者如何收到通知？
 
-`main.py` 的 `lifespan` 啟動時建立背景工作 `scheduler_loop()`，每 `SWEEP_INTERVAL_SECONDS`（預設 5 秒）呼叫 `sweep_once()`。它不依賴任何 HTTP 請求。測試 T7 直接呼叫 `sweep_once()`，不經過 API，證明這一點。
+`main.py` 的 `lifespan` 啟動時建立背景工作 `scheduler_loop()`，每 `SWEEP_INTERVAL_SECONDS`（預設 5 秒）呼叫 `sweep_once()`。它不依賴任何 HTTP 請求。測試 `test_overdue_seat_becomes_reportable_and_owner_notified` 直接呼叫 `sweep_once()`，不經過 API，證明這一點。
 
 ### Q8. 為什麼重新整理後暫離倒數不會歸零？
 
 開始暫離的時間 `away_since` 存在資料庫。每次 API 回應都由後端用 `now - away_since` 計算 `away_elapsed_seconds` 與 `away_remaining_seconds`（`services.describe_session()`）。前端只負責在兩次同步之間每秒遞減顯示，不保存任何計時狀態。
 
-### Q9. 測試如何模擬「暫離 31 分鐘」而不用真的等？
+### Q9. 測試如何模擬「暫離 61 分鐘」而不用真的等？
 
-所有時間都來自 `clock.now()`。測試呼叫 `clock.advance(minutes=31)` 讓後端時鐘往前跳，商業邏輯完全不用改。展示時的「快轉」按鈕則是把該筆 session 的時間戳記往前推，兩者都不改變判斷規則。
+所有時間都來自 `clock.now()`。測試呼叫 `clock.advance(minutes=61)` 讓後端時鐘往前跳，商業邏輯完全不用改。展示時的「快轉」按鈕則是把該筆 session 的時間戳記往前推，兩者都不改變判斷規則。
 
 ### 建議練習
 

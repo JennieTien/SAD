@@ -75,18 +75,16 @@ CREATE TABLE IF NOT EXISTS seat_session (
     session_id        INTEGER PRIMARY KEY,
     user_id           INTEGER NOT NULL REFERENCES users(user_id),
     seat_id           INTEGER NOT NULL REFERENCES seat(seat_id),
-    status            TEXT    NOT NULL CHECK (status IN ('occupied', 'away', 'flagged', 'ended')),
+    -- away 且 away_since 超過 AWAY_LIMIT_MINUTES = 可檢舉（由後端計算，不另存狀態）
+    status            TEXT    NOT NULL CHECK (status IN ('occupied', 'away', 'ended')),
     started_at        TEXT    NOT NULL,
     away_since        TEXT,
     overdue_notified  INTEGER NOT NULL DEFAULT 0 CHECK (overdue_notified IN (0, 1)),
-    flagged_at        TEXT,
-    deadline          TEXT,
     ended_at          TEXT,
-    end_reason        TEXT CHECK (end_reason IS NULL OR end_reason IN ('leave', 'switch', 'auto_release', 'admin_release')),
+    end_reason        TEXT CHECK (end_reason IS NULL OR end_reason IN ('leave', 'switch', 'admin_release')),
     -- 釋出座位時 session 必須結束（ended ⇔ ended_at 有值）
     CHECK ((status = 'ended') = (ended_at IS NOT NULL)),
-    CHECK (status <> 'away'    OR away_since IS NOT NULL),
-    CHECK (status <> 'flagged' OR (away_since IS NOT NULL AND flagged_at IS NOT NULL AND deadline IS NOT NULL))
+    CHECK (status <> 'away' OR away_since IS NOT NULL)
 );
 -- 規則 1：同一使用者只能有一筆有效座位紀錄（部分唯一索引）
 CREATE UNIQUE INDEX IF NOT EXISTS ux_session_active_user ON seat_session(user_id) WHERE status <> 'ended';
@@ -105,10 +103,9 @@ END;
 
 -- 10.5 REPORT ----------------------------------------------------------
 -- status:
---   pending   已提出，尚未達雙人門檻
---   escalated 已達門檻，座位進入待回座（Flagged）
---   cleared   使用者在期限內回座，檢舉解除
---   upheld    逾時未回座，系統釋出並記違規
+--   pending   已提出並通知館員，等待館員到場處理（座位仍為暫離／可檢舉）
+--   cleared   館員確認前使用者已回座，檢舉解除
+--   upheld    館員收走物品並確認，座位釋出並記違規
 --   revoked   館員撤銷（誤檢舉）
 --   closed    使用者主動離座／換座／館員釋出，檢舉自然結束
 CREATE TABLE IF NOT EXISTS report (
@@ -117,8 +114,7 @@ CREATE TABLE IF NOT EXISTS report (
     reporter_id        INTEGER NOT NULL REFERENCES users(user_id),
     created_at         TEXT    NOT NULL,
     status             TEXT    NOT NULL DEFAULT 'pending'
-                       CHECK (status IN ('pending', 'escalated', 'cleared', 'upheld', 'revoked', 'closed')),
-    threshold_reached  INTEGER NOT NULL DEFAULT 0 CHECK (threshold_reached IN (0, 1)),
+                       CHECK (status IN ('pending', 'cleared', 'upheld', 'revoked', 'closed')),
     reviewed_by        INTEGER REFERENCES users(user_id),
     reviewed_at        TEXT,
     review_action      TEXT CHECK (review_action IS NULL OR review_action IN ('confirm', 'revoke')),

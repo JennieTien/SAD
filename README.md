@@ -1,11 +1,11 @@
 # 政大圖書館座位共享與反佔位系統
 
-國立政治大學五間圖書館（中正、達賢、商院、法學院、綜院）的座位即時查詢、入座登記、暫離計時、雙人檢舉與自動釋出系統，以及**討論室揪團**（找同學一起租借討論室、自動成團、群組聊天室）。
+國立政治大學五間圖書館（中正、達賢、商院、法學院、綜院）的座位即時查詢、入座登記、暫離計時、超時檢舉與館員到場處理系統，以及**討論室揪團**（找同學一起租借討論室、自動成團、群組聊天室）。
 
 - 後端：Python 3.11 + FastAPI，SQLite 關聯式資料庫（以交易與資料庫限制保護核心規則）
 - 前端：原生 HTML / CSS / JavaScript（ES Modules，**不需要 Node.js、不需要 build**），由後端同一個服務提供
 - 即時更新：Server-Sent Events，另有每 20 秒定時同步作為備援
-- 排程：後端背景工作每 5 秒檢查一次逾時座位，不依賴使用者開啟網頁
+- 排程：後端背景工作每 5 秒檢查一次暫離超時的座位（標記為可檢舉並通知使用者），不依賴使用者開啟網頁
 
 > 座位數量與座位排列為企畫書示範資料，**不代表各館實際座位數與平面配置**。
 
@@ -87,16 +87,16 @@ python -m pytest -v
 
 ## 課堂展示流程（約 5 分鐘）
 
-真實規則要等 30 分鐘／15 分鐘，示範模式提供館員專用的「快轉」按鈕，只會把該筆座位紀錄的時間往前推，不改變任何判斷邏輯。
+座位狀態只有「暫離中」（暫離 60 分鐘內）與「可檢舉」（暫離超過 60 分鐘）兩種暫離狀態。真實規則要等 60 分鐘，示範模式提供館員專用的「快轉」按鈕，只會把該筆座位紀錄的時間往前推，不改變任何判斷邏輯。
 
 1. **一人一席**：學生 A 進入「中正」→ 點 5 號空位 → 確認入座；再到「達賢」點 3 號 → 系統詢問是否釋出中正 5 號 → 確認 → 中正 5 號變回空位。
-2. **暫離**：A 在「我的座位」按「暫離」，出現 30:00 倒數；重新整理後倒數不會歸零。
-3. **未超時不可檢舉**：登出改用 B，點 A 的座位 → 顯示「暫離超過 30 分鐘後才可以檢舉」，沒有檢舉按鈕。
-4. **快轉**：用館員登入 → 館員後台 → 座位管理 → 達賢 → A 的座位按「快轉 31 分」。
-5. **雙人檢舉**：B 檢舉（1/2 人）→ C 檢舉（2/2）→ 座位變為橘色「待回座」。A 登入後首頁出現紅色提醒與 15 分鐘倒數，通知鈴鐺有未讀通知。
-6. **期限內回座**：A 按「返回座位」→ 恢復使用中，違規次數仍為 0。
-   **或逾時**：館員按「快轉 16 分」→ 系統自動釋出，A 的違規次數 +1。
-7. **誤檢舉撤銷**：館員後台 → 檢舉管理 → 詳細 → 「撤銷誤檢舉」，座位由待回座恢復為暫離中，不記違規。
+2. **暫離**：A 在「我的座位」按「暫離」，出現 60:00 倒數；重新整理後倒數不會歸零。
+3. **未超時不可檢舉**：登出改用 B，點 A 的座位 → 顯示「暫離超過 60 分鐘後才可以檢舉」，沒有檢舉按鈕。
+4. **快轉**：用館員登入 → 館員後台 → 座位管理 → 達賢 → A 的座位按「快轉 61 分」。
+5. **檢舉通知館員**：座位變為橘色「可檢舉」→ B 按「檢舉超時暫離」→ 館員的通知鈴鐺收到「有新的座位檢舉待處理」；A 首頁出現紅色提醒。座位**不會**被立即釋出，其他同學也不能再重複檢舉。
+6. **館員處理前回座**：A 按「返回座位」→ 恢復使用中，檢舉自動解除，違規次數仍為 0。
+   **或館員確認**：館員後台 → 檢舉管理 → 詳細 →「確認檢舉並釋出座位」（代表已到場收走物品）→ 座位釋出，A 的違規次數 +1，B 收到「你的檢舉已處理」。
+7. **誤檢舉撤銷**：館員後台 → 檢舉管理 → 詳細 →「撤銷誤檢舉」，座位維持暫離、不記違規；若已確認釋出，則撤銷該次違規。
 8. **統計報表**：館員後台 → 統計報表。
 
 ### 討論室揪團展示（約 3 分鐘）
@@ -116,10 +116,10 @@ python -m pytest -v
 backend/
   app/
     main.py          FastAPI 進入點、背景排程、錯誤處理、提供前端靜態檔
-    config.py        規則參數（30 分鐘、15 分鐘、2 人門檻）與環境變數
+    config.py        規則參數（暫離 60 分鐘）與環境變數
     schema.sql       資料表、唯一索引、觸發器
     db.py            連線與交易（BEGIN IMMEDIATE）
-    services.py      核心商業邏輯（入座、換座、暫離、回座、離座、檢舉、自動釋出、館員操作）
+    services.py      核心商業邏輯（入座、換座、暫離、回座、離座、檢舉、館員確認釋出／撤銷）
     seed.py          Seed Script（五館座位、測試帳號、目前狀態、7 天歷史資料、討論室示範資料）、QR token 重新產生
     group_services.py 討論室揪團商業邏輯（發起、加入、自動成團、聊天、場地預約確認、排程）
     room_gateway.py  討論室預約系統介接層（目前為 Mock；未來串接政大系統只需新增實作）
@@ -170,7 +170,7 @@ docs/
 | POST | `/api/sessions/:id/away` | 暫離 |
 | POST | `/api/sessions/:id/return` | 返回座位 |
 | POST | `/api/sessions/:id/leave` | 主動離座 |
-| POST | `/api/reports` | 提出檢舉 `{session_id}` |
+| POST | `/api/reports` | 提出檢舉 `{session_id}`（暫離超過 60 分鐘才可檢舉；1 人檢舉即通知館員） |
 | GET | `/api/me` | 個人資料與目前座位 |
 | GET | `/api/me/history` | 操作紀錄（新到舊） |
 | GET | `/api/me/reports` | 我的檢舉紀錄 |
@@ -181,7 +181,7 @@ docs/
 | POST | `/api/admin/seats/:id/release` | 手動釋出 `{reason, record_violation}` |
 | GET | `/api/admin/reports` | 所有檢舉（可依狀態、館別篩選） |
 | GET | `/api/admin/reports/:id` | 檢舉詳細（同座位紀錄的所有檢舉與處理歷程） |
-| POST | `/api/admin/reports/:id/review` | 覆核 `{action: "confirm" \| "revoke", note}` |
+| POST | `/api/admin/reports/:id/review` | 覆核 `{action: "confirm" \| "revoke", note}`；confirm = 已收走物品，釋出座位並記違規 |
 | GET | `/api/admin/statistics` | 統計報表 |
 | GET | `/api/admin/logs` | 館員操作紀錄 |
 | POST | `/api/dev/sessions/:id/fast-forward` | 示範工具：時間快轉（館員＋示範模式） |
@@ -200,7 +200,7 @@ docs/
 
 揪團錯誤代碼：`409 ALREADY_JOINED`、`409 GROUP_FULL`、`409 RECRUITMENT_CLOSED`、`409 GROUP_FAILED`、`409 GROUP_CANCELLED`、`409 ROOM_TIME_CONFLICT`、`409 NO_ROOM_AVAILABLE`、`409 SCHEDULE_CONFLICT`、`409 GROUP_NOT_FORMED`、`409 CHAT_READ_ONLY`、`403 NOT_MEMBER`、`403 NOT_ORGANIZER`。
 
-錯誤代碼：`401 UNAUTHORIZED`、`403 SELF_REPORT`、`403 NOT_OWNER`、`403 STUDENT_ONLY`、`403 FORBIDDEN`、`404 SESSION_NOT_FOUND`、`404 SEAT_NOT_FOUND`、`409 DUPLICATE_REPORT`、`409 SEAT_TAKEN`、`409 SWITCH_REQUIRED`、`409 ALREADY_FLAGGED`、`409 DEADLINE_PASSED`、`409 INVALID_STATE`、`422 NOT_OVERDUE`、`422 NOT_AWAY`、`422 VALIDATION_ERROR`。
+錯誤代碼：`401 UNAUTHORIZED`、`403 SELF_REPORT`、`403 NOT_OWNER`、`403 STUDENT_ONLY`、`403 FORBIDDEN`、`404 SESSION_NOT_FOUND`、`404 SEAT_NOT_FOUND`、`409 DUPLICATE_REPORT`、`409 SEAT_TAKEN`、`409 SWITCH_REQUIRED`、`409 ALREADY_REPORTED`、`409 SEAT_RELEASED`、`409 REPORT_NOT_PENDING`、`409 ALREADY_CONFIRMED`、`409 INVALID_STATE`、`422 NOT_OVERDUE`、`422 NOT_AWAY`、`422 VALIDATION_ERROR`。
 
 ---
 
@@ -211,7 +211,7 @@ docs/
 | `SEAT_DB_PATH` | `backend/data/seats.db` | SQLite 檔案位置 |
 | `DEMO_MODE` | `1` | 示範模式：測試帳號一鍵登入、QR 測試連結、快轉工具。**正式上線請設為 `0`** |
 | `AUTO_SEED` | `1` | 資料庫為空時自動建立示範資料 |
-| `ENABLE_SCHEDULER` | `1` | 背景排程（逾時自動釋出） |
+| `ENABLE_SCHEDULER` | `1` | 背景排程（暫離超時標記為可檢舉） |
 | `SWEEP_INTERVAL_SECONDS` | `5` | 排程檢查間隔 |
 | `COOKIE_SECURE` | `0` | 部署在 HTTPS 時設為 `1` |
 | `SMTP_HOST` | （空） | 寄信伺服器；空白 = 開發模式，不實際寄信 |

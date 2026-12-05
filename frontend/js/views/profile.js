@@ -104,7 +104,7 @@ export async function mount(el, { state, params, reloadMe }) {
                 <div class="tl-top"><strong>${esc(ACTION_LABELS[h.action] || h.action)}</strong><time>${fmtDateTime(h.created_at)}</time></div>
                 <div class="muted small">${h.library_name ? `${esc(h.library_name)} ${esc(h.seat_no)} 號座位` : ''}
                   ${h.actor_role === 'admin' && h.action.startsWith('admin') ? `・執行者：${esc(h.actor_name)}` : ''}
-                  ${h.action === 'auto_release' || h.action === 'flagged' || h.action === 'away_overdue' ? '・系統' : ''}</div>
+                  ${h.action === 'auto_release' || h.action === 'flagged' || h.action === 'away_overdue' || h.action === 'reported' ? '・系統' : ''}</div>
                 ${h.detail ? `<div class="small">${esc(h.detail)}</div>` : ''}
               </div>
             </li>`).join('')}
@@ -113,16 +113,15 @@ export async function mount(el, { state, params, reloadMe }) {
   }
 
   async function reportsTab() {
-    const { items, report_threshold } = await get('/me/reports');
+    const { items } = await get('/me/reports');
     return `
       <div class="card">
         <h2 class="card-title">我的檢舉紀錄</h2>
         ${items.length ? `<div class="table-wrap"><table class="table">
-          <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>狀態</th><th>雙人門檻</th></tr></thead>
+          <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>狀態</th></tr></thead>
           <tbody>${items.map((r) => `<tr>
             <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.library_name)}</td><td>${esc(r.seat_no)} 號</td>
             <td>${reportBadge(r.status)}${r.review_note ? `<div class="small muted">館員備註：${esc(r.review_note)}</div>` : ''}</td>
-            <td>${r.threshold_reached ? '<span class="pill tone-serious">已達 ' + report_threshold + ' 人</span>' : '<span class="pill tone-neutral">未達</span>'}</td>
           </tr>`).join('')}</tbody></table></div>` : emptyState('你還沒有提出任何檢舉')}
       </div>`;
   }

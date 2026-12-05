@@ -27,16 +27,16 @@ python -m pytest -v
 | T3 | 暫離未超時 | `test_T3_not_overdue` | 暫離 20 分鐘時檢舉 → `422 NOT_OVERDUE`，並回傳剩餘秒數 | 通過 |
 | T3b | 使用中不可檢舉 | `test_T3b_cannot_report_occupied_seat` | `422 NOT_AWAY` | 通過 |
 | T4 | 重複檢舉 | `test_T4_duplicate_report` | 第二次 `409 DUPLICATE_REPORT`，人數仍為 1，座位仍為 Away | 通過 |
-| T5 | 雙人檢舉 | `test_T5_two_reports_flag_seat` | 第 2 人後轉為 Flagged，倒數 900 秒，原使用者收到通知 | 通過 |
-| T5b | 待回座不可再檢舉 | `test_T5b_report_on_flagged_is_rejected` | 自我檢舉、重複檢舉優先判斷 | 通過 |
-| T6 | 期限內返回 | `test_T6_return_within_deadline` | 10 分鐘後回座 → Occupied，違規 0，檢舉改為 `cleared`（保留紀錄） | 通過 |
-| T7 | 逾時未返回 | `test_T7_auto_release_by_scheduler` | 16 分鐘後排程釋出，違規 +1，事後回座 `409 DEADLINE_PASSED`，違規不重複計算 | 通過 |
-| T7b | 排程尚未執行時遲到回座 | `test_T7b_late_return_is_rejected_even_before_scheduler_runs` | 動作前先 sweep，不會因排程延遲而回座成功 | 通過 |
+| T5 | 一人檢舉即通知館員 | `test_T5_single_report_notifies_admin` | 座位維持暫離（可檢舉）不釋出；館員收到 `report_filed` 通知、使用者收到 `reported` 通知；其他同學 `can_report=false`，再檢舉 `409 ALREADY_REPORTED`；館員不可檢舉 | 通過 |
+| T5b | 已檢舉座位的錯誤優先順序 | `test_T5b_report_on_reported_seat_is_rejected` | 自我檢舉、重複檢舉優先判斷 | 通過 |
+| T5c | 不會自動釋出 | `test_no_automatic_release_without_admin` | 檢舉後經過 3 小時、排程執行，座位仍為暫離、違規 0 | 通過 |
+| T6 | 館員處理前返回 | `test_T6_return_before_admin_confirms` | 回座 → Occupied，違規 0，檢舉改為 `cleared`；館員再確認 → `409 REPORT_NOT_PENDING` | 通過 |
+| T7 | 館員確認後釋出 | `test_T7_admin_confirm_releases_seat` | 座位以 `admin_release` 結束、檢舉 `upheld`、違規 +1、檢舉人收到通知；事後回座 `409 SEAT_RELEASED`；重複確認 `409 ALREADY_CONFIRMED`；座位可被他人使用 | 通過 |
 | T8 | 同時入座 | `test_T8_concurrent_sit_only_one_wins` | 兩條執行緒同時入座同一座位，重複 5 次，每次恰好一個 201、一個 `409 SEAT_TAKEN` | 通過 |
 | T8b | 資料庫層防重複使用 | `test_T8b_database_blocks_double_booking` | 唯一索引擋下 | 通過 |
-| T9 | 館員撤銷檢舉 | `test_T9_admin_revokes_flagged_report` | 撤銷 1 筆後低於門檻 → 回到 Away，之後不會被釋出，違規 0，留下館員紀錄 | 通過 |
-| T9b | 釋出後撤銷 | `test_T9b_revoke_after_auto_release_voids_violation` | 違規標記為撤銷（不刪除），違規次數回到 0 | 通過 |
-| T9c | 撤銷未達門檻的檢舉 | `test_T9c_revoke_pending_report_and_double_revoke` | 人數減少；重複撤銷 409 | 通過 |
+| T9 | 館員撤銷檢舉 | `test_T9_admin_revokes_report` | 座位維持暫離、違規 0，留下館員紀錄；其他同學可重新檢舉；已撤銷的檢舉不能再確認 | 通過 |
+| T9b | 確認釋出後撤銷 | `test_T9b_revoke_after_confirm_voids_violation` | 違規標記為撤銷（不刪除），違規次數回到 0 | 通過 |
+| T9c | 撤銷待處理的檢舉 | `test_T9c_revoke_pending_report_and_double_revoke` | 檢舉數歸 0；重複撤銷 409 | 通過 |
 | T10 | 未登入 | `test_T10_unauthenticated`（15 個 API） | 全部 `401 UNAUTHORIZED` | 通過 |
 | T10b | 無效權杖 | `test_T10b_invalid_token` | 401 | 通過 |
 
@@ -47,7 +47,7 @@ python -m pytest -v
 | `test_admin_api_requires_admin_role` | 學生呼叫館員 API → 403 |
 | `test_cannot_operate_other_users_session` | 不能暫離／回座／離座別人的座位 → `403 NOT_OWNER` |
 | `test_away_timer_is_server_side_and_survives_reload` | 暫離 11:28 後重新取得資料，剩餘 18:32（由後端時間戳計算） |
-| `test_overdue_seat_becomes_reportable_and_owner_notified` | 超過 30 分鐘：他人 `can_report=true`、本人 false、本人收到通知 |
+| `test_overdue_seat_becomes_reportable_and_owner_notified` | 超過 60 分鐘：他人 `can_report=true`、本人 false、本人收到通知 |
 | `test_leave_and_return_flows` | 狀態轉換錯誤處理、操作紀錄由新到舊、離座後他人可入座 |
 | `test_libraries_are_isolated` | 五館名稱、座位數與 seed 數據一致、座位編號不重複、五館座位不重疊 |
 | `test_admin_release_and_manual_violation` | 館員釋出並記違規 |
@@ -138,13 +138,12 @@ python -m pytest -v
 | 學生 A 點達賢 3 號 → 出現「你目前已經在中正圖書館 5 號座位，是否要釋出…」→ 確認 → 換座成功 | 正常 |
 | 我的座位 → 暫離 → 顯示「暫離中，剩餘 29:55」 | 正常 |
 | 操作紀錄顯示 入座 → 換座 → 入座 → 暫離（由新到舊） | 正常 |
-| 館員快轉 31 分 → 學生 B 檢舉（1/2）→ 再開啟顯示「你已經檢舉過這個座位」且無檢舉按鈕 | 正常 |
-| 學生 C 檢舉 → 學生 A 首頁出現「你的座位已經收到 2 位同學檢舉…」與 15:00 倒數、通知鈴鐺 2 則未讀 | 正常 |
-| 館員檢舉詳細視窗（同座位所有檢舉、處理歷程、確認／撤銷按鈕） | 正常 |
+| 館員快轉 61 分 → 座位變為橘色「可檢舉」→ 學生 B 檢舉 → 再開啟顯示「已通報館員，等待處理」且無檢舉按鈕 | 正常 |
+| 學生 A 首頁「我的座位」顯示「可檢舉」與紅色「你的座位已被同學檢舉」提醒；館員通知鈴鐺有新檢舉 | 正常 |
+| 館員檢舉詳細視窗（處理歷程、「確認檢舉並釋出座位」／「撤銷誤檢舉」按鈕）→ 確認後座位釋出 | 正常 |
 | 統計報表（KPI、各館使用率、近 7 日入座次數、各館比較表） | 正常 |
 | 手機寬度 390px：無水平捲動，座位可點擊，視窗改為底部抽屜 | 正常 |
 | 淺色／深色模式 | 正常 |
-| 背景排程：伺服器運作期間，seed 中到期的待回座座位自動轉為空位 | 正常 |
 
 ## 建議的人工測試清單（多帳號）
 

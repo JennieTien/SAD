@@ -47,6 +47,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "email_verified_at" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email IS NOT NULL")
+    # 已移除「待回座」狀態：舊資料庫中的待回座座位改回暫離中（檢舉保留，等待館員處理）
+    conn.execute("UPDATE seat_session SET status = 'away' WHERE status = 'flagged'")
+    conn.execute("UPDATE report SET status = 'pending' WHERE status = 'escalated'")
 
 
 def is_empty(conn: sqlite3.Connection) -> bool:

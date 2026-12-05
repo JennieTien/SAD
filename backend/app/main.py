@@ -43,7 +43,7 @@ async def scheduler_loop():
     while True:
         try:
             result = await run_in_threadpool(sweep_once)
-            if result["auto_released"] or result["overdue_marked"]:
+            if result["overdue_marked"]:
                 logger.info("sweep: %s", result)
             g_result = await run_in_threadpool(group_sweep_once)
             if any(g_result.values()):

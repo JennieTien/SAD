@@ -30,9 +30,8 @@ _load_dotenv(BACKEND_DIR / ".env")
 DB_PATH = os.environ.get("SEAT_DB_PATH", str(BACKEND_DIR / "data" / "seats.db"))
 
 # 核心商業規則參數
-AWAY_LIMIT_MINUTES = 30        # 暫離上限，超過後才可被檢舉
-RETURN_DEADLINE_MINUTES = 15   # 達雙人檢舉門檻後的回座期限
-REPORT_THRESHOLD = 2           # 需要幾位不同學生檢舉才進入待回座
+AWAY_LIMIT_MINUTES = 60        # 暫離上限（1 小時），超過後座位變為「可檢舉」
+# 檢舉流程：1 位同學檢舉即通知館員，館員收走物品並確認後才釋出座位（記違規一次）
 
 # 排程：每隔幾秒檢查逾時座位
 SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "5"))

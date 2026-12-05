@@ -38,9 +38,15 @@ export function todayLong() {
 export const STATUS = {
   available: { label: '空位', cls: 'available', desc: '可以入座' },
   occupied: { label: '使用中', cls: 'occupied', desc: '有同學正在使用' },
-  away: { label: '暫離中', cls: 'away', desc: '使用者暫時離開' },
-  flagged: { label: '待回座', cls: 'flagged', desc: '已達檢舉門檻，等待使用者回座' },
+  away: { label: '暫離中', cls: 'away', desc: '使用者暫時離開，未超過暫離時間' },
+  reportable: { label: '可檢舉', cls: 'reportable', desc: '暫離已超時，同學可以檢舉' },
 };
+
+// 畫面上的座位狀態：後端只有 away，暫離超時（is_overdue）時顯示為「可檢舉」
+export function seatStatus(s) {
+  if (!s || !s.status) return 'available';
+  return s.status === 'away' && s.is_overdue ? 'reportable' : s.status;
+}
 
 export function statusBadge(status, extra = '') {
   const s = STATUS[status] || { label: status, cls: '' };
@@ -49,22 +55,22 @@ export function statusBadge(status, extra = '') {
 
 export const ACTION_LABELS = {
   sit: '入座', away: '暫離', return: '返回座位', leave: '主動離座', switch: '換座（釋出原座位）',
-  auto_release: '系統自動釋出', admin_release: '館員釋出座位', away_overdue: '暫離超過 30 分鐘',
-  flagged: '被檢舉達門檻（待回座）', report_filed: '提出檢舉',
+  auto_release: '系統自動釋出（舊制）', admin_release: '館員釋出座位', away_overdue: '暫離超時（可檢舉）',
+  reported: '被檢舉，等待館員處理', flagged: '被檢舉達門檻（舊制）', report_filed: '提出檢舉',
   admin_revoke_report: '館員撤銷檢舉', admin_confirm_report: '館員確認檢舉',
   admin_demo_fast_forward: '示範工具：時間快轉',
 };
 export const ACTION_TONE = {
-  sit: 'good', return: 'good', away: 'warn', away_overdue: 'warn', flagged: 'serious', leave: 'neutral',
+  sit: 'good', return: 'good', away: 'warn', away_overdue: 'warn', reported: 'serious', flagged: 'serious', leave: 'neutral',
   switch: 'neutral', auto_release: 'critical', admin_release: 'serious', report_filed: 'info',
   admin_revoke_report: 'info', admin_confirm_report: 'info', admin_demo_fast_forward: 'neutral',
 };
 
 export const REPORT_STATUS = {
-  pending: { label: '已提出（未達門檻）', tone: 'info' },
-  escalated: { label: '已達門檻・待回座', tone: 'serious' },
+  pending: { label: '待館員處理', tone: 'serious' },
+  escalated: { label: '待館員處理', tone: 'serious' },
   cleared: { label: '使用者已回座・解除', tone: 'good' },
-  upheld: { label: '成立・座位已釋出', tone: 'critical' },
+  upheld: { label: '館員確認・座位已釋出', tone: 'critical' },
   revoked: { label: '館員已撤銷', tone: 'neutral' },
   closed: { label: '使用者已離座・結束', tone: 'neutral' },
 };
@@ -74,7 +80,7 @@ export function reportBadge(status) {
 }
 
 export const END_REASON = {
-  leave: '主動離座', switch: '換座', auto_release: '系統自動釋出', admin_release: '館員釋出',
+  leave: '主動離座', switch: '換座', auto_release: '系統自動釋出（舊制）', admin_release: '館員釋出',
 };
 
 // ---------------------------------------------------------------- 倒數計時
