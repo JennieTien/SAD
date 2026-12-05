@@ -32,15 +32,15 @@
   - `CHECK ((status = 'ended') = (ended_at IS NOT NULL))` 保證了什麼？
 - 🔴 讀懂 `db.transaction()`：說明 `BEGIN IMMEDIATE` 和一般 `BEGIN` 的差別，以及為什麼它能防止兩人同時搶位。
 - 🔴 讀懂 `services.sit()` 的換座流程：為什麼新座位被搶走時，原座位不會被釋出（整筆交易回滾）。
-- 🔴 讀懂 `sweep()`：為什麼每個寫入動作開頭都先呼叫 `sweep()`（測試 T7b 的情境）。
+- 🔴 讀懂 `sweep()`：為什麼每個寫入動作開頭都先呼叫 `sweep()`，以及為什麼它只標記超時、不自動釋出座位。
 - 🔴 本機執行 `python -m pytest -v`，逐一閱讀 T1、T6、T7、T8 的測試程式。
 
 ### 2. 待完成／強化工作
 
 | 優先 | 工作 | 驗收標準 |
 |---|---|---|
-| 🔴 | **座位配置匯入工具**：寫一支 `python -m app.import_seats seats.csv`，可從 CSV（館別、座位編號、區域、列、欄）匯入或更新座位，取代目前的示範排列 | 提供一份範例 CSV；匯入後座位圖正確顯示；座位編號重複時報錯且不寫入任何資料 |
-| 🔴 | **正式環境 QR token**：seed 目前用固定亂數種子產生 token（方便測試）。新增指令 `python -m app.seed --regen-qr`，以 `secrets` 重新產生所有 token | 執行後每個 token 不同且不可預測；舊 token 掃描回傳 404 |
+| 🔴 ✅ | **座位配置匯入工具**（已完成，見 [member-a](member-a/README.md)）：寫一支 `python -m app.import_seats seats.csv`，可從 CSV（館別、座位編號、區域、列、欄）匯入或更新座位，取代目前的示範排列 | 提供一份範例 CSV；匯入後座位圖正確顯示；座位編號重複時報錯且不寫入任何資料 |
+| 🔴 ✅ | **正式環境 QR token**（已完成）：seed 目前用固定亂數種子產生 token（方便測試）。新增指令 `python -m app.seed --regen-qr`，以 `secrets` 重新產生所有 token | 執行後每個 token 不同且不可預測；舊 token 掃描回傳 404 |
 | 🟡 | **停用座位**：`seat.is_active` 欄位已存在但沒有操作介面。新增館員 API `POST /api/admin/seats/:id/active`（啟用／停用，例如座位損壞） | 停用的座位不出現在座位圖、不能入座；有人使用中的座位不可停用（回傳 409） |
 | 🟡 | **資料庫備份說明**：在 README 補上 SQLite 備份與還原步驟（`sqlite3 seats.db ".backup ..."`） | 實際操作一次備份與還原 |
 | ⚪ | **PostgreSQL 版本**：評估把 `db.py` 改成可切換 PostgreSQL，觸發器改寫為 PL/pgSQL | 寫成評估文件即可，不一定要實作 |
@@ -48,14 +48,14 @@
 
 ### 3. 負責的測試
 
-- 🔴 維護 `tests/test_acceptance.py` 中：T1、T1b、T1c、T6、T7、T7b、T8、T8b、`test_away_timer_is_server_side_and_survives_reload`、`test_leave_and_return_flows`、`test_libraries_are_isolated`、`test_qr_sit`。
-- 🔴 上面每一項新功能都要補測試（例如匯入 CSV 時座位編號重複、停用座位後入座失敗）。
+- 🔴 維護 `tests/test_acceptance.py` 中：T1、T1b、T1c、T6、T7、T8、T8b、`test_away_timer_is_server_side_and_survives_reload`、`test_leave_and_return_flows`、`test_libraries_are_isolated`、`test_qr_sit`。
+- 🔴 上面每一項新功能都要補測試（例如匯入 CSV 時座位編號重複、停用座位後入座失敗）。✅ 已完成：[test_member_a.py](../backend/tests/test_member_a.py)
 
 ### 4. 報告產出
 
-- 🔴 **ER Diagram**（含所有資料表、PK/FK、唯一限制標註）。
-- 🔴 **座位狀態圖（State Diagram）**：Available → Occupied → Away → Flagged → Ended 的所有轉換與觸發條件。
-- 🔴 **循序圖（Sequence Diagram）**：「換座」流程（前端 → API → services → DB，含 409 SWITCH_REQUIRED 與確認後重送）。
+- 🔴 ✅ **ER Diagram**（含所有資料表、PK/FK、唯一限制標註）。→ [diagrams.md](member-a/diagrams.md)
+- 🔴 **座位狀態圖（State Diagram）**：Available → Occupied → Away（暫離中／可檢舉）→ Ended 的所有轉換與觸發條件。✅ → [diagrams.md](member-a/diagrams.md)
+- 🔴 **循序圖（Sequence Diagram）**：「換座」流程（前端 → API → services → DB，含 409 SWITCH_REQUIRED 與確認後重送）。✅ → [diagrams.md](member-a/diagrams.md)
 - 🟡 資料字典（每個欄位的型別、意義、限制）。
 
 ### 5. 展示時負責
@@ -136,9 +136,9 @@ README「課堂展示流程」第 3、5、6 步的學生端畫面（未超時不
 
 ### 1. 理解與接手（第 1 週）
 
-- 🔴 讀懂 `file_report()` 的檢查順序：不存在 → 自我檢舉 → 重複檢舉 → 已待回座 → 非暫離 → 未超時。能解釋為什麼「自我檢舉」要最先判斷。
-- 🔴 讀懂雙人門檻：為什麼用 `COUNT(DISTINCT reporter_id)` 計算，同一人無法重複增加人數。
-- 🔴 讀懂 `admin_review()` 撤銷檢舉的三種情況：未達門檻、已待回座（恢復暫離）、已被系統釋出（撤銷違規）。
+- 🔴 讀懂 `file_report()` 的檢查順序：不存在 → 自我檢舉 → 重複檢舉 → 非暫離 → 未超時 → 已有人檢舉。能解釋為什麼「自我檢舉」要最先判斷。
+- 🔴 讀懂檢舉流程：1 人檢舉即通知館員（`notify_admins`），座位不變；同一座位同時只有一筆 pending 檢舉。
+- 🔴 讀懂 `admin_review()`：確認（收走物品 → 釋出 + 違規）與撤銷的兩種情況：座位仍暫離（不釋出）、已確認釋出（撤銷違規）。
 - 🔴 讀懂權限：`get_current_user()` 如何從 cookie／Bearer 權杖取得身分，為什麼 API 完全不接受前端傳入的 `user_id`。
 - 🔴 讀懂違規次數由觸發器維護（`trg_violation_count_insert`／`_revoke`），前端無法修改。
 
@@ -152,7 +152,7 @@ README「課堂展示流程」第 3、5、6 步的學生端畫面（未超時不
 | 🟡 | **統計報表日期區間**：統計 API 已支援 `days` 參數，前端加上「近 7 天／30 天」切換 | 切換後圖表與數字正確更新 |
 | 🟡 | **檢舉理由**：檢舉時可選填原因（例如「只有書包」「無人超過 1 小時」），館員覆核時可看到 | 新增欄位需同步更新 schema、API、前端與測試 |
 | 🟡 | **違規累積處分規則**：例如累積 3 次違規停權 7 天不能入座（需先與組員和老師確認規則） | 規則寫入 README；停權期間入座回傳 403 |
-| ⚪ | **Email 通知**：座位進入待回座時寄信給學生（可先用開發用 SMTP 測試） | 原型可選做 |
+| ⚪ | **Email 通知**：座位被檢舉時寄信給學生（可先用開發用 SMTP 測試） | 原型可選做 |
 
 ### 3. 負責的測試
 
@@ -163,13 +163,13 @@ README「課堂展示流程」第 3、5、6 步的學生端畫面（未超時不
 ### 4. 報告產出
 
 - 🔴 **Use Case Diagram（館員端）**：查看座位、手動釋出、覆核檢舉、撤銷誤檢舉、查看統計、查看操作紀錄。
-- 🔴 **循序圖**：「雙人檢舉 → 待回座 → 逾時自動釋出」完整流程（含背景排程）。
+- 🔴 **循序圖**：「暫離超時 → 學生檢舉 → 通知館員 → 館員收走物品確認 → 釋出」完整流程（含背景排程）。
 - 🔴 **活動圖（Activity Diagram）**：檢舉 API 的判斷流程（各種錯誤碼的分支）。
 - 🔴 **測試報告**與 **README 最終版**（安裝、啟動、部署、測試帳號、已知限制）。
 
 ### 5. 展示時負責
 
-README「課堂展示流程」第 4、5、7、8 步（館員快轉、雙人檢舉成立、撤銷誤檢舉、統計報表），以及展示「錯誤情境」（自我檢舉 403、重複檢舉 409、未超時 422）。
+README「課堂展示流程」第 4、5、7、8 步（館員快轉、檢舉通知館員、館員確認或撤銷、統計報表），以及展示「錯誤情境」（自我檢舉 403、重複檢舉 409、未超時 422）。
 
 ---
 
@@ -188,7 +188,7 @@ README「課堂展示流程」第 4、5、7、8 步（館員快轉、雙人檢�
 
 - **API 格式是 A、C 與 B 之間的合約**。要新增或修改 API 時：先在群組貼出「路徑、輸入、輸出、錯誤碼」→ 更新 README 的 API 表 → 再實作。B 可以先用假資料做畫面。
 - **錯誤格式固定**為 `{"error": {"code", "message"}}`，`message` 一律是可以直接顯示給使用者的中文。
-- **時間一律由後端計算**，前端不可自行判斷「是否超過 30 分鐘」，只能顯示後端給的 `is_overdue`、`*_remaining_seconds`。
+- **時間一律由後端計算**，前端不可自行判斷「是否超過 60 分鐘」，只能顯示後端給的 `is_overdue`、`*_remaining_seconds`。
 
 ### 容易衝突的共用檔案
 

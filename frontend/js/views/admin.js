@@ -1,7 +1,7 @@
 // 館員管理後台：座位管理、檢舉管理、統計報表、館員操作紀錄。
 import { get, post } from '../api.js';
 import {
-  esc, statusBadge, countdown, elapsed, fmtDateTime, fmtTime, reportBadge, REPORT_STATUS, ACTION_LABELS,
+  esc, statusBadge, seatStatus, countdown, elapsed, fmtDateTime, fmtTime, reportBadge, REPORT_STATUS, ACTION_LABELS,
   END_REASON, openModal, confirmDialog, toast, errorToast, emptyState, withBusy,
 } from '../ui.js';
 
@@ -40,49 +40,46 @@ export async function mount(el, { state, params, navigate }) {
     const lib = all.libraries.find((l) => l.library_id === ui.libId) || all.libraries[0];
     const filters = {
       inuse: (s) => s.status !== 'available', all: () => true,
-      away: (s) => s.status === 'away', overdue: (s) => s.is_overdue && s.status === 'away', flagged: (s) => s.status === 'flagged',
+      away: (s) => s.status === 'away', overdue: (s) => s.is_overdue && s.status === 'away', reported: (s) => s.report_count > 0,
     };
     const seats = lib.seats.filter(filters[ui.seatFilter]);
     const chip = (k, label) => `<button class="chip${ui.seatFilter === k ? ' active' : ''}" data-seatfilter="${k}" aria-pressed="${ui.seatFilter === k}">${label}</button>`;
     return `
       <div class="lib-tabs" role="tablist">
         ${all.libraries.map((l) => `<button class="lib-tab${l.library_id === lib.library_id ? ' active' : ''}" data-lib="${l.library_id}">
-          ${esc(l.name.replace('圖書館', ''))}<small>${l.flagged ? `${l.flagged} 待回座` : `${l.available} 空位`}</small></button>`).join('')}
+          ${esc(l.name.replace('圖書館', ''))}<small>${l.reported ? `${l.reported} 檢舉待處理` : `${l.available} 空位`}</small></button>`).join('')}
       </div>
       <div class="stat-row">
         ${tile('空位', lib.available, 'available')}${tile('使用中', lib.occupied, 'occupied')}
-        ${tile('暫離中', lib.away, 'away', `超時 ${lib.away_overdue}`)}${tile('待回座', lib.flagged, 'flagged')}
-        <div class="stat-tile"><span class="stat-label">使用率</span><span class="stat-value num">${Math.round(lib.utilization * 100)}%</span><span class="stat-sub">共 ${lib.total_seats} 席</span></div>
+        ${tile('暫離中', lib.away - lib.away_overdue, 'away', '未超時')}${tile('可檢舉', lib.away_overdue, 'reportable', `檢舉待處理 ${lib.reported}`)}
+        <div class="stat-tile"><span class="stat-label">使用率</span><span class="stat-value num">${Math.round(lib.utilization * 100)}%</span><span class="stat-sub">共 ${lib.total_seats} 席・人流量 ${Math.round(lib.crowd_rate * 100)}%</span></div>
       </div>
       <div class="card">
         <div class="section-head">
           <h2 class="card-title">${esc(lib.name)}座位</h2>
-          <div class="chips">${chip('inuse', '使用中的座位')}${chip('overdue', '暫離超時')}${chip('flagged', '待回座')}${chip('all', '全部座位')}</div>
+          <div class="chips">${chip('inuse', '使用中的座位')}${chip('overdue', '可檢舉（暫離超時）')}${chip('reported', '檢舉待處理')}${chip('all', '全部座位')}</div>
         </div>
         ${seats.length ? `<div class="table-wrap"><table class="table table-seats">
-          <thead><tr><th>座位</th><th>狀態</th><th>目前使用者</th><th>入座</th><th>暫離時間</th><th>回座倒數</th><th>檢舉</th><th class="right">操作</th></tr></thead>
+          <thead><tr><th>座位</th><th>狀態</th><th>目前使用者</th><th>入座</th><th>暫離時間</th><th>檢舉</th><th class="right">操作</th></tr></thead>
           <tbody>${seats.map((s) => seatRow(s, all.demo_mode)).join('')}</tbody>
         </table></div>` : emptyState('沒有符合條件的座位')}
       </div>`;
   }
 
   function seatRow(s, demo) {
-    const away = s.status === 'away' || s.status === 'flagged'
+    const away = s.status === 'away'
       ? `${elapsed(s.away_elapsed_seconds)}${s.is_overdue ? ' <span class="pill tone-critical">超時</span>' : ''}` : '—';
-    const deadline = s.status === 'flagged' ? countdown(s.deadline_remaining_seconds, { refresh: true, cls: 'text-critical' }) : '—';
     const ops = [];
     if (s.status !== 'available') ops.push(`<button class="btn btn-sm btn-ghost-danger" data-release="${s.seat_id}" data-label="${esc(s.seat_no)} 號（${esc(s.user?.name || '')}）">釋出</button>`);
-    if (demo && s.status === 'away' && !s.is_overdue) ops.push(`<button class="btn btn-sm btn-ghost" data-ff="${s.session_id}" data-min="31" title="示範工具：將暫離時間往前推 31 分鐘">快轉 31 分</button>`);
-    if (demo && s.status === 'flagged') ops.push(`<button class="btn btn-sm btn-ghost" data-ff="${s.session_id}" data-min="16" title="示範工具：將回座期限往前推 16 分鐘">快轉 16 分</button>`);
+    if (demo && s.status === 'away' && !s.is_overdue) ops.push(`<button class="btn btn-sm btn-ghost" data-ff="${s.session_id}" data-min="61" title="示範工具：將暫離時間往前推 61 分鐘">快轉 61 分</button>`);
     ops.push(`<button class="btn btn-sm btn-ghost" data-qr="${esc(s.qr_token)}" data-label="${esc(s.seat_no)}">QR</button>`);
     return `<tr>
       <td><strong>${esc(s.seat_no)}</strong> 號<div class="small muted">${esc(s.zone || '')}</div></td>
-      <td>${statusBadge(s.status)}</td>
+      <td>${statusBadge(seatStatus(s))}</td>
       <td>${s.user ? `${esc(s.user.name)}<div class="small muted">${esc(s.user.student_no)}</div>` : '—'}</td>
       <td>${s.started_at ? fmtTime(s.started_at) : '—'}</td>
       <td>${away}</td>
-      <td>${deadline}</td>
-      <td>${s.status === 'away' || s.status === 'flagged' ? `${s.report_count} / ${s.report_threshold}` : '—'}</td>
+      <td>${s.report_count ? '<span class="pill tone-serious">待館員處理</span>' : '—'}</td>
       <td class="right nowrap">${ops.join(' ')}</td>
     </tr>`;
   }
@@ -92,7 +89,7 @@ export async function mount(el, { state, params, navigate }) {
     const qs = new URLSearchParams();
     if (ui.reportStatus) qs.set('status', ui.reportStatus);
     if (ui.reportLib) qs.set('library_id', ui.reportLib);
-    const [{ items, report_threshold }, { libraries }] = await Promise.all([
+    const [{ items }, { libraries }] = await Promise.all([
       get(`/admin/reports?${qs}`), get('/libraries')]);
     return `
       <div class="card">
@@ -101,7 +98,7 @@ export async function mount(el, { state, params, navigate }) {
           <div class="filters">
             <label class="inline-field">狀態
               <select id="fStatus"><option value="">全部</option>
-                ${Object.entries(REPORT_STATUS).map(([k, v]) => `<option value="${k}" ${ui.reportStatus === k ? 'selected' : ''}>${v.label}</option>`).join('')}
+                ${Object.entries(REPORT_STATUS).filter(([k]) => k !== 'escalated').map(([k, v]) => `<option value="${k}" ${ui.reportStatus === k ? 'selected' : ''}>${v.label}</option>`).join('')}
               </select></label>
             <label class="inline-field">圖書館
               <select id="fLib"><option value="">全部</option>
@@ -110,14 +107,13 @@ export async function mount(el, { state, params, navigate }) {
           </div>
         </div>
         ${items.length ? `<div class="table-wrap"><table class="table">
-          <thead><tr><th>編號</th><th>檢舉時間</th><th>圖書館／座位</th><th>被檢舉者</th><th>檢舉者</th><th>狀態</th><th>門檻</th><th>覆核</th><th class="right">操作</th></tr></thead>
+          <thead><tr><th>編號</th><th>檢舉時間</th><th>圖書館／座位</th><th>被檢舉者</th><th>檢舉者</th><th>狀態</th><th>覆核</th><th class="right">操作</th></tr></thead>
           <tbody>${items.map((r) => `<tr>
             <td>#${r.report_id}</td><td>${fmtDateTime(r.created_at)}</td>
             <td>${esc(r.library_name)}<div class="small muted">${esc(r.seat_no)} 號</div></td>
             <td>${esc(r.owner_name)}<div class="small muted">${esc(r.owner_student_no)}</div></td>
             <td>${esc(r.reporter_name)}<div class="small muted">${esc(r.reporter_student_no)}</div></td>
             <td>${reportBadge(r.status)}</td>
-            <td>${r.threshold_reached ? `<span class="pill tone-serious">已達 ${report_threshold}</span>` : `<span class="muted small">${r.active_report_count}/${report_threshold}</span>`}</td>
             <td>${r.review_action ? `<span class="small">${r.review_action === 'revoke' ? '已撤銷' : '已確認'}・${esc(r.reviewer_name || '')}</span>` : '<span class="muted small">未覆核</span>'}</td>
             <td class="right"><button class="btn btn-sm btn-ghost" data-detail="${r.report_id}">詳細</button></td>
           </tr>`).join('')}</tbody></table></div>` : emptyState('沒有符合條件的檢舉')}
@@ -137,6 +133,7 @@ export async function mount(el, { state, params, navigate }) {
     if (!detailModal) return;
     const r = d.report, s = d.session;
     const canAct = r.status !== 'revoked';
+    const canConfirm = (r.status === 'pending' || r.status === 'escalated') && s.status === 'away';
     detailModal.setBody(`
       <div class="grid-2">
         <div>
@@ -154,11 +151,10 @@ export async function mount(el, { state, params, navigate }) {
           <h3 class="sub-title">被檢舉的座位紀錄</h3>
           <dl class="kv">
             <div><dt>使用者</dt><dd>${esc(r.owner_name)}（${esc(r.owner_student_no)}）</dd></div>
-            <div><dt>目前狀態</dt><dd>${s.status === 'ended' ? `<span class="pill tone-neutral">已結束・${END_REASON[s.end_reason] || ''}</span>` : statusBadge(s.status)}</dd></div>
+            <div><dt>目前狀態</dt><dd>${s.status === 'ended' ? `<span class="pill tone-neutral">已結束・${END_REASON[s.end_reason] || ''}</span>` : statusBadge(seatStatus(s))}</dd></div>
             <div><dt>入座時間</dt><dd>${fmtDateTime(s.started_at)}</dd></div>
             ${s.away_since ? `<div><dt>暫離開始</dt><dd>${fmtDateTime(s.away_since)}</dd></div>` : ''}
-            ${s.status === 'flagged' ? `<div><dt>回座倒數</dt><dd>${countdown(s.deadline_remaining_seconds, { cls: 'text-critical' })}</dd></div>` : ''}
-            <div><dt>有效檢舉</dt><dd>${s.report_count} / ${s.report_threshold}</dd></div>
+            ${s.status === 'away' ? `<div><dt>已暫離</dt><dd>${elapsed(s.away_elapsed_seconds)}</dd></div>` : ''}
             ${d.violation ? `<div><dt>違規</dt><dd>${d.violation.revoked_at ? '<span class="pill tone-neutral">已撤銷</span>' : '<span class="pill tone-critical">已記違規</span>'}</dd></div>` : ''}
           </dl>
         </div>
@@ -171,10 +167,11 @@ export async function mount(el, { state, params, navigate }) {
       <ol class="timeline compact">${d.logs.map((l) => `<li class="tl-item"><span class="tl-dot tone-neutral"></span><div class="tl-body">
         <div class="tl-top"><strong>${esc(ACTION_LABELS[l.action] || l.action)}</strong><time>${fmtDateTime(l.created_at)}</time></div>
         <div class="small muted">${l.actor_name ? esc(l.actor_name) : '系統'}${l.detail ? '・' + esc(l.detail) : ''}</div></div></li>`).join('')}</ol>
+      ${canConfirm ? '<p class="note">請到現場確認座位無人使用並收走物品後，再按「確認檢舉並釋出座位」。使用者在你確認前回座，檢舉會自動解除。</p>' : ''}
       ${canAct ? `<label class="field"><span>覆核備註（選填）</span><textarea id="reviewNote" rows="2" maxlength="500" placeholder="例如：現場確認座位有人使用，屬誤檢舉"></textarea></label>` : ''}
     `);
     detailModal.setFooter(`<button class="btn btn-ghost" data-close>關閉</button>
-      ${canAct && !r.review_action ? '<button class="btn btn-primary" data-review="confirm">確認檢舉</button>' : ''}
+      ${canConfirm ? '<button class="btn btn-primary" data-review="confirm">確認檢舉並釋出座位</button>' : ''}
       ${canAct ? '<button class="btn btn-danger" data-review="revoke">撤銷誤檢舉</button>' : ''}`);
     detailModal.body.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => {
       detailId = Number(b.dataset.goto); detailModal.setTitle(`檢舉 #${detailId}`); fillDetail(detailId);
@@ -184,14 +181,18 @@ export async function mount(el, { state, params, navigate }) {
       const note = detailModal.body.querySelector('#reviewNote')?.value || '';
       if (action === 'revoke') {
         const ok = await confirmDialog({ title: '撤銷誤檢舉', danger: true, confirmLabel: '確認撤銷',
-          message: '撤銷後此檢舉不再計入人數；若座位因此低於門檻，將由待回座恢復為暫離中，且不會記違規。紀錄會保留。' });
+          message: '撤銷後座位不會被釋出、不會記違規；若座位已因此檢舉被釋出，會撤銷該次違規紀錄。紀錄會保留。' });
+        if (!ok) return;
+      } else {
+        const ok = await confirmDialog({ title: '確認檢舉並釋出座位', confirmLabel: '確認釋出',
+          message: '確認已收走物品？確認後座位立即釋出給其他同學，並對原使用者記違規一次。' });
         if (!ok) return;
       }
       await withBusy(b, async () => {
         try {
           const res = await post(`/admin/reports/${r.report_id}/review`, { action, note });
-          toast(action === 'confirm' ? '已確認檢舉'
-            : `已撤銷檢舉${res.unflagged ? '，座位恢復為暫離中' : ''}${res.violation_revoked ? '，並撤銷違規紀錄' : ''}`, 'success', 5000);
+          toast(action === 'confirm' ? '已確認檢舉，座位已釋出並記違規一次'
+            : `已撤銷檢舉${res.violation_revoked ? '，並撤銷違規紀錄' : ''}`, 'success', 5000);
           window.dispatchEvent(new CustomEvent('app:refresh'));
         } catch (e) { errorToast(e); }
       });
@@ -213,18 +214,18 @@ export async function mount(el, { state, params, navigate }) {
         ${kpi('今日入座次數', t.today_sits)}
         ${kpi('暫離超時次數', t.away_overdue)}
         ${kpi('檢舉總數', t.reports_total, `處理中 ${t.reports_open}`)}
-        ${kpi('成立檢舉數', t.reports_established, '達雙人門檻且未撤銷')}
+        ${kpi('成立檢舉數', t.reports_established, '館員確認並釋出座位')}
         ${kpi('誤檢舉撤銷數', t.reports_revoked)}
-        ${kpi('違規總次數', t.violations_total, `系統自動釋出 ${t.auto_releases}・撤銷 ${t.violations_revoked}`)}
+        ${kpi('違規總次數', t.violations_total, `已撤銷 ${t.violations_revoked}`)}
       </div>
       <div class="grid-2">
         <section class="card viz-root">
           <h2 class="card-title">各館目前座位使用率</h2>
-          <p class="muted small">使用中＋暫離＋待回座 ÷ 座位總數</p>
+          <p class="muted small">使用中＋暫離 ÷ 座位總數</p>
           <div class="hbar-chart" role="list">
             ${d.libraries.map((l) => {
               const pct = Math.round(l.utilization * 100);
-              return `<div class="hbar-row" role="listitem" tabindex="0" data-tip="${esc(`${l.name}｜使用率 ${pct}%｜空位 ${l.available}／${l.total_seats}｜使用中 ${l.occupied}・暫離 ${l.away}・待回座 ${l.flagged}`)}">
+              return `<div class="hbar-row" role="listitem" tabindex="0" data-tip="${esc(`${l.name}｜使用率 ${pct}%｜空位 ${l.available}／${l.total_seats}｜使用中 ${l.occupied}・暫離 ${l.away}（可檢舉 ${l.away_overdue}）`)}">
                 <span class="hbar-label">${esc(l.name.replace('圖書館', ''))}</span>
                 <span class="hbar-track"><span class="hbar-bar" style="width:${pct}%"></span></span>
                 <span class="hbar-value num">${pct}%</span></div>`;
@@ -297,7 +298,7 @@ export async function mount(el, { state, params, navigate }) {
     el.querySelectorAll('[data-ff]').forEach((b) => b.addEventListener('click', () => withBusy(b, async () => {
       try {
         const res = await post(`/dev/sessions/${b.dataset.ff}/fast-forward`, { minutes: Number(b.dataset.min) });
-        toast(`示範快轉 ${res.shifted_minutes} 分鐘${res.auto_released ? '，座位已自動釋出' : ''}`, 'info');
+        toast(`示範快轉 ${res.shifted_minutes} 分鐘，座位已變為可檢舉`, 'info');
       } catch (e) { errorToast(e); }
       window.dispatchEvent(new CustomEvent('app:refresh'));
     })));

@@ -43,20 +43,22 @@ FastAPI ── routers（驗證、權限、輸入格式）
 ## 3. 狀態機
 
 ```
-              入座                 暫離                 30 分鐘後（可被檢舉）
- Available ─────────► Occupied ─────────► Away ─────────────────────────────┐
-     ▲                  ▲   ▲               │ 回座                          │
-     │                  │   └───────────────┘                               │ 第 2 位不同學生檢舉
-     │                  │ 15 分鐘內回座（檢舉 → cleared，不記違規）           ▼
-     │                  └──────────────────────────────────────────── Flagged
-     │  離座／換座／館員釋出（任何狀態）                                      │
-     ├───────────────────────────────────────────────────────────────────── │
-     │  15 分鐘未回座：系統自動釋出 + violation（檢舉 → upheld）              │
-     └──────────────────────────────────────────────────────────────────────┘
- 館員撤銷誤檢舉：有效檢舉 < 2 → Flagged 回到 Away；若已自動釋出 → 撤銷該次違規
+              入座                 暫離                     滿 60 分鐘
+ Available ─────────► Occupied ─────────► Away：暫離中 ─────────────► Away：可檢舉
+     ▲                  ▲   ▲               │ 回座                       │  │
+     │                  │   └───────────────┘                            │  │ 1 位學生檢舉
+     │                  │   回座（館員確認前；檢舉 → cleared，不記違規）   │  ▼ → 通知館員
+     │                  └────────────────────────────────────────────────┘  （座位不變）
+     │  離座／換座／館員手動釋出（任何狀態）                                    │
+     ├──────────────────────────────────────────────────────────────────────  │
+     │  館員到場收走物品 →「確認檢舉」：釋出 + violation（檢舉 → upheld）        │
+     └─────────────────────────────────────────────────────────────────────────┘
+ 館員撤銷誤檢舉：座位維持暫離（其他同學可重新檢舉）；若已確認釋出 → 撤銷該次違規
 ```
 
-檢舉狀態：`pending`（未達門檻）→ `escalated`（達門檻）→ `cleared`（回座）／`upheld`（逾時釋出）／`closed`（使用者離座）／`revoked`（館員撤銷）。歷史紀錄一律保留，只改狀態。
+資料庫中的座位狀態只有 `occupied`、`away`、`ended`；「可檢舉」= `away` 且 `away_since` 超過 60 分鐘，由後端即時計算（`is_overdue`），不另存狀態。系統**不會自動釋出**座位，釋出一律由館員確認。
+
+檢舉狀態：`pending`（已通知館員，等待處理）→ `cleared`（館員確認前回座）／`upheld`（館員確認並釋出）／`closed`（使用者離座）／`revoked`（館員撤銷）。同一筆座位紀錄同時只會有一筆 `pending` 檢舉。歷史紀錄一律保留，只改狀態。
 
 ## 4. 資料庫設計（ER）
 
@@ -70,6 +72,32 @@ USERS 1 ─── * AUTH_TOKEN
 ACTIVITY_LOG（user_id=座位擁有者, actor_id=執行者, session_id, seat_id）
 APP_META（state_version：即時更新用）
 ```
+
+### 討論室揪團
+
+```
+LIBRARY 1 ─── * DISCUSSION_ROOM 1 ─── * ROOM_BOOKING（mock_external 測試資料／group 成團後的申請）
+                     │ 1                       │ 0..1
+                     └── * GROUP_INVITATION 1 ─┘
+USERS 1 ─── * GROUP_INVITATION（organizer）       GROUP_INVITATION 1 ─── * GROUP_MEMBER * ─── 1 USERS
+GROUP_INVITATION 1 ─── 0..1 GROUP_CHAT 1 ─── * CHAT_MESSAGE * ─── 1 USERS（sender）
+```
+
+狀態：`recruiting`（招募中）→ `formed`（達最低人數，於加入當下自動成團）／`failed`（截止仍未達標，由排程處理）／`cancelled`（發起人取消）。「已結束」由 `ends_at` 推導，資料不刪除。
+場地：成團後建立 `room_booking`，狀態 `pending`（已成團，待確認場地預約）→ 館員 `confirmed`／`failed`。**成團不等於預約成功。**
+
+| 規則 | 後端邏輯（group_services.py） | 資料庫限制（schema.sql） |
+|---|---|---|
+| 不能重複加入 | `409 ALREADY_JOINED` | `UNIQUE (group_id, user_id)` |
+| 不超過最高人數 | `409 GROUP_FULL` | 觸發器 `trg_member_max_insert` / `_rejoin` |
+| 達最低人數才成團、建群 | 加入交易內判斷人數後才成團 | `trg_group_formed_requires_min`、`trg_chat_requires_formed` |
+| 每個揪團一個群組 | — | `group_chat.group_id UNIQUE` |
+| 討論室不重複預約 | 發起前檢查、成團時再確認 | `trg_booking_no_overlap_*`、`trg_group_room_conflict` |
+| 只有成員能聊天 | `403 NOT_MEMBER` | `trg_message_member_only` |
+| 狀態不可倒退 | — | `trg_group_status_flow` |
+
+排程（`main.scheduler_loop` 每 5 秒）另外執行 `group_services.run_group_sweep()`：截止未成團、截止前 60 分鐘提醒、活動前 60 分鐘提醒；所有揪團動作執行前也會先 sweep。
+`notification` 新增可為 NULL 的 `link` 欄位（`db._migrate()` 會替既有資料庫補上），通知可直接連到揪團頁面。
 
 完整欄位見 [backend/app/schema.sql](../backend/app/schema.sql)。和企畫書的差異：
 
@@ -101,4 +129,4 @@ APP_META（state_version：即時更新用）
 | 3 | 後端 API、排程、管理員 API | 完成 |
 | 4 | 前端各頁面 | 完成 |
 | 5 | 前後端整合、錯誤處理、載入狀態、即時更新 | 完成 |
-| 6 | 測試 T1～T10 與修正、文件 | 完成（49 項自動化測試通過；前端以無頭瀏覽器走查） |
+| 6 | 測試 T1～T10 與修正、文件 | 完成（70 項自動化測試通過；前端以無頭瀏覽器走查） |

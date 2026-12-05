@@ -1,5 +1,5 @@
 import { get } from '../api.js';
-import { esc, todayLong } from '../ui.js';
+import { esc, todayLong, crowdMeter } from '../ui.js';
 import { mySeatCard, bindMySeatCard } from '../components.js';
 
 export async function mount(el, { state }) {
@@ -30,10 +30,10 @@ export async function mount(el, { state }) {
             <h2 class="card-title">使用規則</h2>
             <ol class="rule-list">
               <li><strong>一人一席</strong>：同一時間只能使用一個座位，換座時原座位會自動釋出。</li>
-              <li><strong>暫離 ${r.away_limit_minutes} 分鐘</strong>：暫時離開請按「暫離」，期間座位保留給你。</li>
-              <li><strong>超時可檢舉</strong>：暫離超過 ${r.away_limit_minutes} 分鐘，其他同學可提出檢舉（不能檢舉自己，每人限一次）。</li>
-              <li><strong>雙人門檻</strong>：${r.report_threshold} 位不同同學檢舉後進入「待回座」，需在 ${r.return_deadline_minutes} 分鐘內返回。</li>
-              <li><strong>逾時釋出</strong>：期限內未返回，系統自動釋出座位並記違規一次。</li>
+              <li><strong>暫離中</strong>：暫時離開請按「暫離」，${r.away_limit_minutes} 分鐘內座位保留給你。</li>
+              <li><strong>可檢舉</strong>：暫離超過 ${r.away_limit_minutes} 分鐘，其他同學可以按「檢舉」（不能檢舉自己）。</li>
+              <li><strong>館員處理</strong>：檢舉後系統通知館內工作人員到場收走物品，館員確認後才釋出座位，並記違規一次。</li>
+              <li><strong>及時回座</strong>：館員確認前返回座位，檢舉自動解除，不記違規。</li>
             </ol>
           </div>
         </div>
@@ -42,7 +42,7 @@ export async function mount(el, { state }) {
             <h2 id="libsTitle">各館座位總覽</h2>
             <div class="legend" aria-label="狀態圖例">
               <span><i class="dot st-bg-available"></i>空位</span><span><i class="dot st-bg-occupied"></i>使用中</span>
-              <span><i class="dot st-bg-away"></i>暫離</span><span><i class="dot st-bg-flagged"></i>待回座</span>
+              <span><i class="dot st-bg-away"></i>暫離中</span><span><i class="dot st-bg-reportable"></i>可檢舉</span>
             </div>
           </div>
           <div class="lib-cards">
@@ -72,13 +72,14 @@ function libCard(l, me) {
         <span class="big num">${l.available}</span><span class="muted">/ ${l.total_seats} 空位</span>
         <span class="pill tone-${l.available === 0 ? 'critical' : l.available / l.total_seats < 0.15 ? 'warn' : 'good'}">${level}</span>
       </div>
-      <div class="stackbar" role="img" aria-label="空位 ${l.available}、使用中 ${l.occupied}、暫離 ${l.away}、待回座 ${l.flagged}">
-        ${seg(l.available, 'available')}${seg(l.occupied, 'occupied')}${seg(l.away, 'away')}${seg(l.flagged, 'flagged')}
+      ${crowdMeter(l.crowd_rate)}
+      <div class="stackbar" role="img" aria-label="空位 ${l.available}、使用中 ${l.occupied}、暫離中 ${l.away - l.away_overdue}、可檢舉 ${l.away_overdue}">
+        ${seg(l.available, 'available')}${seg(l.occupied, 'occupied')}${seg(l.away - l.away_overdue, 'away')}${seg(l.away_overdue, 'reportable')}
       </div>
       <dl class="lib-stats">
         <div><dt>使用中</dt><dd class="num">${l.occupied}</dd></div>
-        <div><dt>暫離</dt><dd class="num">${l.away}</dd></div>
-        <div><dt>待回座</dt><dd class="num">${l.flagged}</dd></div>
+        <div><dt>暫離中</dt><dd class="num">${l.away - l.away_overdue}</dd></div>
+        <div><dt>可檢舉</dt><dd class="num">${l.away_overdue}</dd></div>
         <div><dt>使用率</dt><dd class="num">${pct}%</dd></div>
       </dl>
       <a class="btn btn-primary btn-block" href="#/libraries/${l.library_id}">進入${esc(l.name)}</a>

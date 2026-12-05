@@ -1,8 +1,11 @@
 """核心商業邏輯。
 
 所有會改變狀態的函式都在 db.transaction()（BEGIN IMMEDIATE）內執行，
-並且在動作前先呼叫 sweep()，確保逾時的座位一定先被處理，
-不會因為排程尚未執行而讓使用者在期限後「回座成功」。
+並且在動作前先呼叫 sweep()，確保暫離超時的座位一定先被標記。
+
+座位狀態：occupied（使用中）→ away（暫離中，未滿 AWAY_LIMIT_MINUTES）
+→ away 且已超時（可檢舉）。同學檢舉後通知館員，館員到場收走物品、
+按下「確認檢舉」才釋出座位並記違規一次；使用者在館員確認前回座則檢舉解除。
 """
 import sqlite3
 from datetime import timedelta
@@ -11,8 +14,7 @@ from . import clock, config
 from .db import transaction
 from .errors import ApiError
 
-ACTIVE_STATUSES = ("occupied", "away", "flagged")
-COUNTED_REPORT_STATUSES = ("pending", "escalated")
+ACTIVE_STATUSES = ("occupied", "away")
 
 
 # ---------------------------------------------------------------------------
@@ -28,11 +30,16 @@ def log_action(conn, action, *, user_id=None, actor_id=None, session_id=None, se
     )
 
 
-def notify(conn, user_id, ntype, title, body, at=None):
+def notify(conn, user_id, ntype, title, body, at=None, link=None):
     conn.execute(
-        "INSERT INTO notification(user_id, type, title, body, created_at) VALUES (?, ?, ?, ?, ?)",
-        (user_id, ntype, title, body, clock.iso(at or clock.now())),
+        "INSERT INTO notification(user_id, type, title, body, created_at, link) VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, ntype, title, body, clock.iso(at or clock.now()), link),
     )
+
+
+def notify_admins(conn, ntype, title, body, at=None, link=None):
+    for (admin_id,) in conn.execute("SELECT user_id FROM users WHERE role = 'admin'").fetchall():
+        notify(conn, admin_id, ntype, title, body, at=at, link=link)
 
 
 SESSION_SELECT = """
@@ -61,7 +68,7 @@ def seat_label(row) -> str:
 
 def active_report_count(conn, session_id) -> int:
     return conn.execute(
-        "SELECT COUNT(DISTINCT reporter_id) FROM report WHERE session_id = ? AND status IN ('pending', 'escalated')",
+        "SELECT COUNT(DISTINCT reporter_id) FROM report WHERE session_id = ? AND status = 'pending'",
         (session_id,),
     ).fetchone()[0]
 
@@ -80,7 +87,7 @@ def _end_session(conn, session, reason, *, actor_id, now, report_status="closed"
     if cur.rowcount != 1:
         raise ApiError(409, "SESSION_ENDED", "此座位紀錄已經結束")
     conn.execute(
-        "UPDATE report SET status = ? WHERE session_id = ? AND status IN ('pending', 'escalated')",
+        "UPDATE report SET status = ? WHERE session_id = ? AND status = 'pending'",
         (report_status, session["session_id"]),
     )
     log_action(conn, reason, user_id=session["user_id"], actor_id=actor_id,
@@ -88,68 +95,49 @@ def _end_session(conn, session, reason, *, actor_id, now, report_status="closed"
 
 
 # ---------------------------------------------------------------------------
-# 排程：暫離超時通知、待回座逾時自動釋出
+# 排程：暫離超時 → 可檢舉（只通知一次）
 # ---------------------------------------------------------------------------
 
-def _sweep_conditions(now):
-    away_limit = clock.iso(now - timedelta(minutes=config.AWAY_LIMIT_MINUTES))
-    return away_limit, clock.iso(now)
+def _away_limit_iso(now):
+    return clock.iso(now - timedelta(minutes=config.AWAY_LIMIT_MINUTES))
 
 
 def needs_sweep(conn, now=None) -> bool:
-    away_limit, now_iso = _sweep_conditions(now or clock.now())
     row = conn.execute(
-        "SELECT 1 FROM seat_session WHERE (status = 'flagged' AND deadline <= ?) "
-        "OR (status = 'away' AND overdue_notified = 0 AND away_since <= ?) LIMIT 1",
-        (now_iso, away_limit),
+        "SELECT 1 FROM seat_session WHERE status = 'away' AND overdue_notified = 0 AND away_since <= ? LIMIT 1",
+        (_away_limit_iso(now or clock.now()),),
     ).fetchone()
     return row is not None
 
 
 def sweep(conn, now=None) -> dict:
-    """必須在交易內呼叫。回傳處理數量。"""
-    now = now or clock.now()
-    away_limit, now_iso = _sweep_conditions(now)
-    result = {"overdue_marked": 0, "auto_released": 0}
+    """必須在交易內呼叫。回傳處理數量。
 
-    # 1) 暫離超過 30 分鐘：標記為可檢舉並通知使用者（只通知一次）
+    座位不會被系統自動釋出：超時只會讓座位變成「可檢舉」，
+    釋出一律由館員確認檢舉後執行。
+    """
+    now = now or clock.now()
+    result = {"overdue_marked": 0}
     overdue = conn.execute(
         SESSION_SELECT + " WHERE ss.status = 'away' AND ss.overdue_notified = 0 AND ss.away_since <= ?",
-        (away_limit,),
+        (_away_limit_iso(now),),
     ).fetchall()
     for s in overdue:
         conn.execute("UPDATE seat_session SET overdue_notified = 1 WHERE session_id = ?", (s["session_id"],))
         overdue_at = clock.parse(s["away_since"]) + timedelta(minutes=config.AWAY_LIMIT_MINUTES)
         log_action(conn, "away_overdue", user_id=s["user_id"], session_id=s["session_id"],
                    seat_id=s["seat_id"], at=overdue_at)
-        notify(conn, s["user_id"], "away_overdue", "暫離已超過 30 分鐘",
+        notify(conn, s["user_id"], "away_overdue", f"暫離已超過 {config.AWAY_LIMIT_MINUTES} 分鐘",
                f"你在{seat_label(s)}的暫離時間已超過 {config.AWAY_LIMIT_MINUTES} 分鐘，"
                f"其他同學現在可以提出檢舉，請儘快返回座位。", at=now)
         result["overdue_marked"] += 1
-
-    # 2) 待回座超過 15 分鐘：自動釋出 + 違規 +1
-    expired = conn.execute(
-        SESSION_SELECT + " WHERE ss.status = 'flagged' AND ss.deadline <= ?", (now_iso,)
-    ).fetchall()
-    for s in expired:
-        _end_session(conn, s, "auto_release", actor_id=None, now=now, report_status="upheld",
-                     detail=f"{config.RETURN_DEADLINE_MINUTES} 分鐘內未回座，違規 +1")
-        conn.execute(
-            "INSERT INTO violation(session_id, user_id, created_at, reason) VALUES (?, ?, ?, ?)",
-            (s["session_id"], s["user_id"], clock.iso(now),
-             f"經 {config.REPORT_THRESHOLD} 位同學檢舉後，{config.RETURN_DEADLINE_MINUTES} 分鐘內未返回座位，系統自動釋出"),
-        )
-        notify(conn, s["user_id"], "auto_release", "座位已被系統釋出",
-               f"你在{seat_label(s)}的座位因超過 {config.RETURN_DEADLINE_MINUTES} 分鐘未返回，"
-               f"已由系統自動釋出，違規次數 +1。", at=now)
-        result["auto_released"] += 1
     return result
 
 
 def run_sweep(conn, now=None) -> dict:
     """在交易外呼叫：只有真的需要處理時才取得寫入鎖。"""
     if not needs_sweep(conn, now):
-        return {"overdue_marked": 0, "auto_released": 0}
+        return {"overdue_marked": 0}
     with transaction(conn):
         return sweep(conn, now)
 
@@ -160,7 +148,11 @@ def run_sweep(conn, now=None) -> dict:
 
 def describe_session(row, *, now, viewer_id=None, viewer_role="student", i_reported=False,
                      report_count=0) -> dict:
-    """將 session 資料轉為前端使用的狀態（剩餘秒數皆由後端計算）。"""
+    """將 session 資料轉為前端使用的狀態（剩餘秒數皆由後端計算）。
+
+    status 只有 available / occupied / away；away 且 is_overdue = 「可檢舉」。
+    report_count > 0 代表已有同學檢舉、正在等待館員處理。
+    """
     status = row["status"] if row["status"] else "available"
     info = {
         "status": status,
@@ -168,21 +160,17 @@ def describe_session(row, *, now, viewer_id=None, viewer_role="student", i_repor
         "started_at": row["started_at"],
         "is_mine": viewer_id is not None and row["user_id"] == viewer_id,
         "report_count": report_count,
-        "report_threshold": config.REPORT_THRESHOLD,
         "i_reported": bool(i_reported),
         "away_since": None,
         "away_elapsed_seconds": None,
         "away_remaining_seconds": None,
         "is_overdue": False,
-        "flagged_at": None,
-        "deadline": None,
-        "deadline_remaining_seconds": None,
         "can_report": False,
     }
     if status == "available":
         return info
     limit = config.AWAY_LIMIT_MINUTES * 60
-    if status in ("away", "flagged") and row["away_since"]:
+    if status == "away" and row["away_since"]:
         elapsed = int((now - clock.parse(row["away_since"])).total_seconds())
         info.update(
             away_since=row["away_since"],
@@ -190,18 +178,13 @@ def describe_session(row, *, now, viewer_id=None, viewer_role="student", i_repor
             away_remaining_seconds=max(0, limit - elapsed),
             is_overdue=elapsed >= limit,
         )
-    if status == "flagged":
-        info.update(
-            flagged_at=row["flagged_at"],
-            deadline=row["deadline"],
-            deadline_remaining_seconds=max(0, int((clock.parse(row["deadline"]) - now).total_seconds())),
-        )
     info["can_report"] = (
         viewer_role == "student"
         and status == "away"
         and info["is_overdue"]
         and not info["is_mine"]
         and not info["i_reported"]
+        and report_count == 0       # 已有人檢舉、等待館員處理時不需再檢舉
     )
     return info
 
@@ -212,10 +195,9 @@ def seats_for_library(conn, library_id, viewer, *, include_users=False) -> list[
         """
         SELECT s.seat_id, s.seat_no, s.zone, s.pos_row, s.pos_col, s.qr_token,
                ss.session_id, ss.user_id, ss.status, ss.started_at, ss.away_since,
-               ss.flagged_at, ss.deadline,
                u.name AS user_name, u.student_no AS user_student_no,
                (SELECT COUNT(DISTINCT r.reporter_id) FROM report r
-                 WHERE r.session_id = ss.session_id AND r.status IN ('pending', 'escalated')) AS report_count,
+                 WHERE r.session_id = ss.session_id AND r.status = 'pending') AS report_count,
                EXISTS (SELECT 1 FROM report r
                  WHERE r.session_id = ss.session_id AND r.reporter_id = ?) AS i_reported
         FROM seat s
@@ -253,24 +235,29 @@ def library_summaries(conn) -> list[dict]:
     seat_counts = dict(conn.execute(
         "SELECT library_id, COUNT(*) FROM seat WHERE is_active = 1 GROUP BY library_id").fetchall())
     status_counts = {}
-    for lib_id, status, overdue, cnt in conn.execute(
+    empty = {"occupied": 0, "away": 0, "overdue": 0, "reported": 0}
+    for lib_id, status, overdue, reported, cnt in conn.execute(
         """
-        SELECT s.library_id, ss.status, (ss.status = 'away' AND ss.away_since <= ?) AS overdue, COUNT(*)
+        SELECT s.library_id, ss.status, (ss.status = 'away' AND ss.away_since <= ?) AS overdue,
+               EXISTS (SELECT 1 FROM report r WHERE r.session_id = ss.session_id AND r.status = 'pending') AS reported,
+               COUNT(*)
         FROM seat_session ss JOIN seat s ON s.seat_id = ss.seat_id
         WHERE ss.status <> 'ended' AND s.is_active = 1
-        GROUP BY 1, 2, 3
+        GROUP BY 1, 2, 3, 4
         """,
         (away_limit,),
     ).fetchall():
-        d = status_counts.setdefault(lib_id, {"occupied": 0, "away": 0, "flagged": 0, "overdue": 0})
+        d = status_counts.setdefault(lib_id, dict(empty))
         d[status] += cnt
         if overdue:
             d["overdue"] += cnt
+        if reported:
+            d["reported"] += cnt
     result = []
     for lib in libs:
         total = seat_counts.get(lib["library_id"], 0)
-        c = status_counts.get(lib["library_id"], {"occupied": 0, "away": 0, "flagged": 0, "overdue": 0})
-        in_use = c["occupied"] + c["away"] + c["flagged"]
+        c = status_counts.get(lib["library_id"], empty)
+        in_use = c["occupied"] + c["away"]
         result.append({
             "library_id": lib["library_id"],
             "code": lib["code"],
@@ -280,9 +267,11 @@ def library_summaries(conn) -> list[dict]:
             "available": total - in_use,
             "occupied": c["occupied"],
             "away": c["away"],
-            "away_overdue": c["overdue"],
-            "flagged": c["flagged"],
+            "away_overdue": c["overdue"],          # 可檢舉（暫離已超時）
+            "reported": c["reported"],             # 已被檢舉、等待館員處理
             "utilization": round(in_use / total, 4) if total else 0,
+            # 人流量：實際在館內的人（使用中）÷ 座位數；暫離的人不在座位上，不計入
+            "crowd_rate": round(c["occupied"] / total, 4) if total else 0,
         })
     return result
 
@@ -369,6 +358,12 @@ def _get_own_active_session(conn, user, session_id):
     return s
 
 
+def _raise_if_released(conn, user, session_id):
+    s = get_session(conn, session_id)
+    if s and s["user_id"] == user["user_id"] and s["status"] == "ended" and s["end_reason"] == "admin_release":
+        raise ApiError(409, "SEAT_RELEASED", "你的座位已由館員釋出")
+
+
 def go_away(conn, user, session_id) -> dict:
     now = clock.now()
     with transaction(conn):
@@ -389,42 +384,35 @@ def go_away(conn, user, session_id) -> dict:
 def return_to_seat(conn, user, session_id) -> dict:
     now = clock.now()
     with transaction(conn):
-        sweep(conn, now)  # 若已超過回座期限，這裡會先被系統釋出
-        s = get_session(conn, session_id)
-        if s and s["user_id"] == user["user_id"] and s["status"] == "ended" and s["end_reason"] == "auto_release":
-            raise ApiError(409, "DEADLINE_PASSED", "已超過 15 分鐘回座期限，座位已由系統釋出")
+        sweep(conn, now)
+        _raise_if_released(conn, user, session_id)
         s = _get_own_active_session(conn, user, session_id)
-        if s["status"] == "occupied":
+        if s["status"] != "away":
             raise ApiError(409, "INVALID_STATE", "你目前不在暫離狀態")
-        was_flagged = s["status"] == "flagged"
         away_seconds = int((now - clock.parse(s["away_since"])).total_seconds())
         conn.execute(
-            "UPDATE seat_session SET status = 'occupied', away_since = NULL, overdue_notified = 0, "
-            "flagged_at = NULL, deadline = NULL WHERE session_id = ?",
+            "UPDATE seat_session SET status = 'occupied', away_since = NULL, overdue_notified = 0 "
+            "WHERE session_id = ?",
             (session_id,),
         )
-        # 回座後本次暫離的檢舉全部解除（保留紀錄，狀態改為 cleared）
+        # 館員確認前回座：本次暫離的檢舉全部解除（保留紀錄，狀態改為 cleared）
         cleared = conn.execute(
-            "UPDATE report SET status = 'cleared' WHERE session_id = ? AND status IN ('pending', 'escalated')",
+            "UPDATE report SET status = 'cleared' WHERE session_id = ? AND status = 'pending'",
             (session_id,),
         ).rowcount
         detail = f"暫離 {away_seconds // 60} 分 {away_seconds % 60} 秒"
-        if was_flagged:
-            detail += "；於回座期限內返回，檢舉已解除"
-        elif cleared:
-            detail += f"；{cleared} 筆檢舉已解除"
+        if cleared:
+            detail += "；館員處理前已回座，檢舉已解除"
         log_action(conn, "return", user_id=user["user_id"], actor_id=user["user_id"], session_id=session_id,
                    seat_id=s["seat_id"], detail=detail, at=now)
-    return {"session_id": session_id, "status": "occupied", "was_flagged": was_flagged, "reports_cleared": cleared}
+    return {"session_id": session_id, "status": "occupied", "reports_cleared": cleared}
 
 
 def leave(conn, user, session_id) -> dict:
     now = clock.now()
     with transaction(conn):
         sweep(conn, now)
-        s = get_session(conn, session_id)
-        if s and s["user_id"] == user["user_id"] and s["status"] == "ended" and s["end_reason"] == "auto_release":
-            raise ApiError(409, "DEADLINE_PASSED", "座位已由系統釋出")
+        _raise_if_released(conn, user, session_id)
         s = _get_own_active_session(conn, user, session_id)
         _end_session(conn, s, "leave", actor_id=user["user_id"], now=now)
     return {"session_id": session_id, "status": "ended"}
@@ -435,6 +423,7 @@ def leave(conn, user, session_id) -> dict:
 # ---------------------------------------------------------------------------
 
 def file_report(conn, user, session_id) -> dict:
+    """檢舉暫離超時的座位：1 人檢舉即通知館員到場處理，座位暫不釋出。"""
     _require_student(user)
     now = clock.now()
     with transaction(conn):
@@ -448,8 +437,6 @@ def file_report(conn, user, session_id) -> dict:
                                (session_id, user["user_id"])).fetchone()
         if already:
             raise ApiError(409, "DUPLICATE_REPORT", "你已經檢舉過這筆座位紀錄")
-        if s["status"] == "flagged":
-            raise ApiError(409, "ALREADY_FLAGGED", "此座位已達檢舉門檻，正在等待使用者回座")
         if s["status"] != "away":
             raise ApiError(422, "NOT_AWAY", "此座位目前有人使用，並非暫離狀態")
         elapsed = (now - clock.parse(s["away_since"])).total_seconds()
@@ -458,6 +445,8 @@ def file_report(conn, user, session_id) -> dict:
             raise ApiError(422, "NOT_OVERDUE",
                            f"暫離尚未超過 {config.AWAY_LIMIT_MINUTES} 分鐘，還需 {remain // 60} 分 {remain % 60} 秒才能檢舉",
                            remaining_seconds=remain)
+        if active_report_count(conn, session_id) > 0:
+            raise ApiError(409, "ALREADY_REPORTED", "已有同學檢舉此座位，正在等待館員處理")
         try:
             cur = conn.execute(
                 "INSERT INTO report(session_id, reporter_id, created_at, status) VALUES (?, ?, ?, 'pending')",
@@ -468,35 +457,17 @@ def file_report(conn, user, session_id) -> dict:
                 raise ApiError(403, "SELF_REPORT", "不能檢舉自己的座位")
             raise ApiError(409, "DUPLICATE_REPORT", "你已經檢舉過這筆座位紀錄")
         report_id = cur.lastrowid
-        count = active_report_count(conn, session_id)
         log_action(conn, "report_filed", user_id=user["user_id"], actor_id=user["user_id"], session_id=session_id,
-                   seat_id=s["seat_id"], detail=f"檢舉{seat_label(s)}（目前 {count} 人檢舉）", at=now)
-        flagged = False
-        deadline = None
-        if count >= config.REPORT_THRESHOLD:
-            flagged = True
-            deadline = now + timedelta(minutes=config.RETURN_DEADLINE_MINUTES)
-            conn.execute(
-                "UPDATE seat_session SET status = 'flagged', flagged_at = ?, deadline = ? WHERE session_id = ?",
-                (clock.iso(now), clock.iso(deadline), session_id),
-            )
-            conn.execute(
-                "UPDATE report SET status = 'escalated', threshold_reached = 1 "
-                "WHERE session_id = ? AND status = 'pending'", (session_id,),
-            )
-            log_action(conn, "flagged", user_id=s["user_id"], session_id=session_id, seat_id=s["seat_id"],
-                       detail=f"已有 {count} 位同學檢舉，需於 {config.RETURN_DEADLINE_MINUTES} 分鐘內回座", at=now)
-            notify(conn, s["user_id"], "flagged", "座位已被檢舉，請儘速回座",
-                   f"你的座位（{seat_label(s)}）已經收到 {count} 位同學檢舉，請於 "
-                   f"{config.RETURN_DEADLINE_MINUTES} 分鐘內返回座位，否則系統將自動釋出座位。", at=now)
-    return {
-        "report_id": report_id,
-        "session_id": session_id,
-        "report_count": count,
-        "report_threshold": config.REPORT_THRESHOLD,
-        "flagged": flagged,
-        "deadline": clock.iso(deadline) if deadline else None,
-    }
+                   seat_id=s["seat_id"], detail=f"檢舉{seat_label(s)}，已通知館員", at=now)
+        log_action(conn, "reported", user_id=s["user_id"], session_id=session_id, seat_id=s["seat_id"],
+                   detail="暫離超時被同學檢舉，等待館員處理", at=now)
+        notify_admins(conn, "report_filed", "有新的座位檢舉待處理",
+                      f"{seat_label(s)}暫離已超過 {config.AWAY_LIMIT_MINUTES} 分鐘並被同學檢舉，"
+                      f"請前往收走物品後在後台按「確認檢舉」釋出座位。", at=now, link="#/admin/reports")
+        notify(conn, s["user_id"], "reported", "你的座位已被檢舉",
+               f"你在{seat_label(s)}的暫離已超過 {config.AWAY_LIMIT_MINUTES} 分鐘並被同學檢舉，館員將前往處理。"
+               f"請儘快返回座位，館員確認後座位會被釋出並記違規一次。", at=now)
+    return {"report_id": report_id, "session_id": session_id, "status": "pending"}
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +500,7 @@ def admin_release(conn, admin, seat_id, *, reason=None, record_violation=False) 
 
 
 def admin_review(conn, admin, report_id, action, note=None) -> dict:
+    """confirm：館員已收走物品，釋出座位並記違規一次。revoke：撤銷誤檢舉。"""
     if action not in ("confirm", "revoke"):
         raise ApiError(422, "INVALID_ACTION", "action 必須是 confirm 或 revoke")
     now = clock.now()
@@ -542,40 +514,47 @@ def admin_review(conn, admin, report_id, action, note=None) -> dict:
             raise ApiError(409, "ALREADY_REVOKED", "此檢舉已經撤銷")
         s = get_session(conn, r["session_id"])
         outcome = {"report_id": report_id, "action": action, "session_status": s["status"],
-                   "violation_revoked": False, "unflagged": False}
+                   "released": False, "violation_revoked": False}
 
         if action == "confirm":
+            if r["status"] == "upheld":
+                raise ApiError(409, "ALREADY_CONFIRMED", "此檢舉已經確認，座位已釋出")
+            if r["status"] != "pending" or s["status"] != "away":
+                raise ApiError(409, "REPORT_NOT_PENDING", "使用者已回座或離座，此檢舉已結束，無法釋出座位")
             conn.execute(
                 "UPDATE report SET reviewed_by = ?, reviewed_at = ?, review_action = 'confirm', review_note = ? "
                 "WHERE report_id = ?", (admin["user_id"], clock.iso(now), note, report_id))
+            detail = f"確認檢舉 #{report_id}，館員已收走物品並釋出座位（違規 +1）" + (f"：{note}" if note else "")
             log_action(conn, "admin_confirm_report", user_id=s["user_id"], actor_id=admin["user_id"],
-                       session_id=s["session_id"], seat_id=s["seat_id"],
-                       detail=f"確認檢舉 #{report_id}" + (f"：{note}" if note else ""), at=now)
+                       session_id=s["session_id"], seat_id=s["seat_id"], detail=detail, at=now)
+            _end_session(conn, s, "admin_release", actor_id=admin["user_id"], now=now,
+                         report_status="upheld", detail=detail)
+            conn.execute(
+                "INSERT INTO violation(session_id, user_id, created_at, reason) VALUES (?, ?, ?, ?)",
+                (s["session_id"], s["user_id"], clock.iso(now),
+                 f"暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘經同學檢舉，館員確認後釋出座位"),
+            )
+            notify(conn, s["user_id"], "admin_release", "座位已被館員釋出",
+                   f"你在{seat_label(s)}的座位因暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘被檢舉，"
+                   f"館員已收走物品並釋出座位，違規次數 +1。物品請洽圖書館櫃台。", at=now)
+            notify(conn, r["reporter_id"], "report_upheld", "你的檢舉已處理",
+                   f"你檢舉的{seat_label(s)}已由館員確認並釋出，現在可以入座。", at=now)
+            outcome.update(released=True, session_status="ended")
             return outcome
 
         # ---- 撤銷誤檢舉：保留紀錄，狀態改為 revoked ----
+        was_upheld = r["status"] == "upheld"
         conn.execute(
             "UPDATE report SET status = 'revoked', reviewed_by = ?, reviewed_at = ?, review_action = 'revoke', "
             "review_note = ? WHERE report_id = ?", (admin["user_id"], clock.iso(now), note, report_id))
         detail = f"撤銷檢舉 #{report_id}" + (f"：{note}" if note else "")
-
-        if s["status"] == "flagged" and active_report_count(conn, s["session_id"]) < config.REPORT_THRESHOLD:
-            # 已進入待回座：恢復為暫離中，取消回座倒數，不記違規
-            conn.execute("UPDATE seat_session SET status = 'away', flagged_at = NULL, deadline = NULL "
-                         "WHERE session_id = ?", (s["session_id"],))
-            conn.execute("UPDATE report SET status = 'pending' WHERE session_id = ? AND status = 'escalated'",
-                         (s["session_id"],))
-            outcome.update(unflagged=True, session_status="away")
-            detail += "；座位由待回座恢復為暫離中"
+        if s["status"] == "away":
             notify(conn, s["user_id"], "report_revoked", "誤檢舉已撤銷",
-                   f"館員已撤銷你在{seat_label(s)}的誤檢舉，待回座倒數已取消，不會記違規。", at=now)
-        elif s["status"] == "ended" and s["end_reason"] == "auto_release":
-            remaining = conn.execute(
-                "SELECT COUNT(*) FROM report WHERE session_id = ? AND status = 'upheld'", (s["session_id"],)
-            ).fetchone()[0]
+                   f"館員已撤銷你在{seat_label(s)}的誤檢舉，座位不會被釋出，也不會記違規。", at=now)
+        elif was_upheld:
             v = conn.execute("SELECT * FROM violation WHERE session_id = ? AND revoked_at IS NULL",
                              (s["session_id"],)).fetchone()
-            if v and remaining < config.REPORT_THRESHOLD:
+            if v:
                 # 座位已釋出無法復原（可能已有他人使用），但撤銷此次違規
                 conn.execute("UPDATE violation SET revoked_at = ?, revoked_by = ? WHERE violation_id = ?",
                              (clock.iso(now), admin["user_id"], v["violation_id"]))
