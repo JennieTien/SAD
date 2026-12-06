@@ -143,7 +143,7 @@ backend/
 frontend/
   index.html
   manifest.json      PWA 設定（可加到手機主畫面）
-  floorplans/        實際平面圖：commerce.png、zhongzheng-b1/2f/3f/4f.png、social-b1/1f/2f.png、daxian-2f/3f/4f/5f/7f.png、law-2f.png（原圖）、.json（座位位置與分區）
+  floorplans/        實際平面圖：commerce.png、zhongzheng-2f/3f/4f.png、social-b1/1f/2f.png、daxian-2f/3f/4f/5f/7f.png、law-2f.png（原圖）、.json（座位位置與分區）
   icons/             PWA 圖示（make_icons.py 產生）
   vendor/jsQR.js     QR Code 解碼（Apache-2.0，給沒有 BarcodeDetector 的瀏覽器）
   css/style.css

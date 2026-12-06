@@ -417,8 +417,8 @@ def test_report_missing_session(client, users):
 def test_libraries_are_isolated(client, users, conn):
     libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
     assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商學院圖書館", "法學院圖書館", "綜院圖書館"]
-    # 五館都依平面圖：中正（B1～4F 共 1706 席）、達賢（2F～7F 共 683 席）、商學院（233 席）、法學院（2F 共 168 席）、綜院（B1～2F 共 270 席）
-    expected = {"中正圖書館": (1706, 426, 320), "達賢圖書館": (683, 133, 114), "商學院圖書館": (233, 39, 31),
+    # 五館都依平面圖：中正（2F～4F 共 1308 席）、達賢（2F～7F 共 683 席）、商學院（233 席）、法學院（2F 共 168 席）、綜院（B1～2F 共 270 席）
+    expected = {"中正圖書館": (1308, 327, 245), "達賢圖書館": (683, 133, 114), "商學院圖書館": (233, 39, 31),
                 "法學院圖書館": (168, 42, 21), "綜院圖書館": (270, 90, 22)}
     all_ids = set()
     for l in libs:
@@ -481,7 +481,7 @@ def test_profile_masks_student_no(client, users):
 def test_statistics(client, users):
     data = client.get("/api/admin/statistics", headers=users["admin"]).json()
     t = data["totals"]
-    assert t["seats"] == 3060 and t["available"] == 730   # 中正 1706、達賢 683、商學院 233、法學院 168、綜院 270 席
+    assert t["seats"] == 2662 and t["available"] == 631   # 中正 1308、達賢 683、商學院 233、法學院 168、綜院 270 席
     assert len(data["daily_sits"]) == 7 and len(data["libraries"]) == 5
     assert t["reports_total"] >= t["reports_established"] >= 0
     assert t["violations_total"] > 0

@@ -350,7 +350,7 @@ with sync_playwright() as p:
     check("手機點選平面圖座位", "號座位" in page.inner_text(".modal-title"))
     page.screenshot(path=str(OUT / "m-plan-modal.png"))
 
-    # ---------------- 中正：多樓層（B1～4F），先選樓層與區域，再看該區平面圖
+    # ---------------- 中正：多樓層（2F～4F），先選樓層與區域，再看該區平面圖
     zz = next(l for l in libs if l["name"] == "中正圖書館")
     zplan = p3.evaluate("fetch('/floorplans/zhongzheng.json').then(r=>r.json())")
     zsecs, zfloors = zplan["sections"], zplan["floors"]
@@ -360,9 +360,9 @@ with sync_playwright() as p:
     p3.keyboard.press("Escape")
     p3.goto(BASE + f"/#/libraries/{zz['library_id']}")
     p3.wait_for_selector(".floor-tab")
-    check("中正顯示 4 個樓層，預設 B1",
-          [b.inner_text().split("\n")[0] for b in p3.query_selector_all(".floor-tab")] == ["B1", "2F", "3F", "4F"]
-          and p3.get_attribute('.floor-tab[data-floor="B1"]', "aria-pressed") == "true")
+    check("中正顯示 3 個樓層，預設 2F",
+          [b.inner_text().split("\n")[0] for b in p3.query_selector_all(".floor-tab")] == ["2F", "3F", "4F"]
+          and p3.get_attribute('.floor-tab[data-floor="2F"]', "aria-pressed") == "true")
     floor_av = 0
     for f in zfloors:
         p3.click(f'.floor-tab[data-floor="{f["id"]}"]')
@@ -407,7 +407,7 @@ with sync_playwright() as p:
     check("中正從分區回到選擇區域時停在同一層",
           p3.get_attribute('.floor-tab[data-floor="3F"]', "aria-pressed") == "true" and "floor=3F" in p3.evaluate("location.hash"),
           p3.evaluate("location.hash"))
-    # 驗收 T1 用的 5 號座位：在 3F 搜尋，自動切到 B1 的分區
+    # 驗收 T1 用的 5 號座位：在 3F 搜尋，自動切到 2F 的分區
     sec5 = next(x for x in zsecs if any(st["no"] == "5" for st in x["seats"]))
     p3.fill("#seatSearch", "5")
     p3.press("#seatSearch", "Enter")
