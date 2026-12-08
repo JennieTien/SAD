@@ -83,13 +83,14 @@ USERS 1 ─── * GROUP_INVITATION（organizer）       GROUP_INVITATION 1 ─
 GROUP_INVITATION 1 ─── 0..1 GROUP_CHAT 1 ─── * CHAT_MESSAGE * ─── 1 USERS（sender）
 ```
 
-狀態：`recruiting`（招募中）→ `formed`（達最低人數，於加入當下自動成團）／`failed`（截止仍未達標，由排程處理）／`cancelled`（發起人取消）。「已結束」由 `ends_at` 推導，資料不刪除。
+狀態：`recruiting`（招募中）→ `formed`（達最低人數，於加入當下自動成團並停止招募，不再接受加入、從揪團大廳消失）／`failed`（截止仍未達標，由排程處理）／`cancelled`（發起人取消）。「已結束」由 `ends_at` 推導，資料不刪除。
 場地：成團後建立 `room_booking`，狀態 `pending`（已成團，待確認場地預約）→ 館員 `confirmed`／`failed`。**成團不等於預約成功。**
 
 | 規則 | 後端邏輯（group_services.py） | 資料庫限制（schema.sql） |
 |---|---|---|
 | 不能重複加入 | `409 ALREADY_JOINED` | `UNIQUE (group_id, user_id)` |
 | 不超過最高人數 | `409 GROUP_FULL` | 觸發器 `trg_member_max_insert` / `_rejoin` |
+| 最低成團人數 ≥ 討論室最低報到人數（借用要點） | `422 ROOM_MIN_PEOPLE`；系統推薦只挑符合的討論室 | `discussion_room.min_people`、`trg_group_room_min_people` |
 | 達最低人數才成團、建群 | 加入交易內判斷人數後才成團 | `trg_group_formed_requires_min`、`trg_chat_requires_formed` |
 | 每個揪團一個群組 | — | `group_chat.group_id UNIQUE` |
 | 討論室不重複預約 | 發起前檢查、成團時再確認 | `trg_booking_no_overlap_*`、`trg_group_room_conflict` |

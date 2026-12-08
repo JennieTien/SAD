@@ -81,7 +81,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**127 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**131 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ---
 
@@ -189,7 +189,7 @@ docs/
 | GET | `/api/discussion/meta` | 有討論室的圖書館、開放時間、可預約日期範圍、資料來源（`is_live=false` = 測試資料） |
 | GET | `/api/discussion/rooms` | 討論室與可預約時段；篩選 `library_id`、`date`、`start`+`end`、`min_capacity` |
 | GET | `/api/discussion/recommend` | 依館別、時段、人數推薦空閒討論室 |
-| GET | `/api/groups` | 揪團大廳；`scope=open\|all`、`library_id`、`date`、`q` |
+| GET | `/api/groups` | 揪團大廳（只列出招募中的揪團）；`library_id`、`date`、`q` |
 | POST | `/api/groups` | 發起揪團（`room_id` 省略 = 系統推薦） |
 | GET | `/api/groups/mine` | 我發起與參加的揪團 |
 | GET | `/api/groups/:id` | 揪團詳情（成員名單只給成員與館員） |
@@ -269,6 +269,6 @@ docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
 | 簡訊／Email 通知 | 未實作，原型階段只有站內通知與即時更新。 |
 | QR Code 圖片產生 | 館員後台可顯示 QR Code，使用 cdnjs 的 `qrcode-generator`，**需要網路**；離線時改顯示連結。 |
 | PostgreSQL | 未實作，目前使用 SQLite。 |
-| 政大討論室預約系統串接 | **未實作**。討論室、容量與既有預約皆為 seed 測試資料（頁面明確標示）。成團後場地為「待確認」，由館員人工確認；`room_gateway.py` 已預留介接層，串接後可在成團時自動確認並避免重複預約。 |
-| 法學院圖書館討論室 | 本次需求清單未列出，seed 未建立討論室；需要時在 `seed.DISCUSSION_ROOMS` 加入即可。 |
+| 政大討論室預約系統串接 | **未實作**。討論室名稱與各室人數範圍（最低報到人數～上限）依「國立政治大學圖書館討論空間借用要點」（111.10.21 修訂），最低成團人數不得少於所選討論室的最低報到人數；可預約時段與既有預約仍為 seed 測試資料（頁面明確標示）。成團後場地為「待確認」，由館員人工確認；`room_gateway.py` 已預留介接層，串接後可在成團時自動確認並避免重複預約。 |
+| 法學院圖書館討論室 | 借用要點未列出法學院圖書館的討論空間，seed 未建立討論室；需要時在 `seed.DISCUSSION_ROOMS` 加入即可。 |
 | 前端自動化測試 | 沒有正式的前端測試框架（環境無 Node.js）。前端以無頭瀏覽器手動走過主要流程，見 TESTING.md。 |

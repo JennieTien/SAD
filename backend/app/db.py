@@ -47,6 +47,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "email_verified_at" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email IS NOT NULL")
+    room_cols = {r[1] for r in conn.execute("PRAGMA table_info(discussion_room)").fetchall()}
+    if "min_people" not in room_cols:
+        # 討論室最低報到人數（借用要點規定）；舊資料預設 3 人（多數討論空間的規定），重新 seed 可換成各室實際值
+        conn.execute("ALTER TABLE discussion_room ADD COLUMN min_people INTEGER NOT NULL DEFAULT 3")
+    # 成團即停止招募：舊版觸發器允許加入已成團的揪團，換成新版（schema.sql 重新執行時會以新定義建立）
+    old_triggers = [r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN "
+        "('trg_member_group_open', 'trg_member_group_open_rejoin') AND sql LIKE '%''formed''%'").fetchall()]
+    if old_triggers:
+        for name in old_triggers:
+            conn.execute(f"DROP TRIGGER {name}")
+        conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     # 已移除「待回座」狀態：舊資料庫中的待回座座位改回暫離中（檢舉保留，等待館員處理）
     conn.execute("UPDATE seat_session SET status = 'away' WHERE status = 'flagged'")
     conn.execute("UPDATE report SET status = 'pending' WHERE status = 'escalated'")

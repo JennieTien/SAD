@@ -212,10 +212,14 @@ CREATE TABLE IF NOT EXISTS discussion_room (
     library_id   INTEGER NOT NULL REFERENCES library(library_id),
     room_no      TEXT    NOT NULL,                 -- 討論室編號，例如 DX-02
     room_name    TEXT    NOT NULL,
-    capacity     INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 30),
+    capacity     INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 30),   -- 借用人數上限
+    -- 最低報到人數：依「國立政治大學圖書館討論空間借用要點」（111.10.21 修訂）第二點，
+    -- 預約時須登記此人數的借用者、報到時未滿此人數視同放棄；揪團的最低成團人數不得少於此值。
+    min_people   INTEGER NOT NULL DEFAULT 3 CHECK (min_people >= 1),
     description  TEXT,
     is_active    INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-    UNIQUE (library_id, room_no)
+    UNIQUE (library_id, room_no),
+    CHECK (min_people <= capacity)
 );
 CREATE INDEX IF NOT EXISTS ix_room_library ON discussion_room(library_id);
 
@@ -308,6 +312,14 @@ BEGIN
     SELECT RAISE(ABORT, 'ROOM_LIBRARY_MISMATCH');
 END;
 
+-- 最低成團人數不得少於討論室的最低報到人數（學校規定），否則成團後也無法完成預約與報到
+CREATE TRIGGER IF NOT EXISTS trg_group_room_min_people
+BEFORE INSERT ON group_invitation
+FOR EACH ROW WHEN NEW.min_members < (SELECT min_people FROM discussion_room WHERE room_id = NEW.room_id)
+BEGIN
+    SELECT RAISE(ABORT, 'ROOM_MIN_PEOPLE');
+END;
+
 -- 同一討論室、同一天、重疊時段：不能同時有兩個進行中的揪團，也不能和有效預約重疊
 CREATE TRIGGER IF NOT EXISTS trg_group_room_conflict
 BEFORE INSERT ON group_invitation
@@ -377,11 +389,11 @@ BEGIN
     SELECT RAISE(ABORT, 'GROUP_FULL');
 END;
 
--- 已取消／未成團的揪團不能再加入
+-- 只有招募中的揪團可以加入：已成團（成團即停止招募）、未成團、已取消都不能再加入
 CREATE TRIGGER IF NOT EXISTS trg_member_group_open
 BEFORE INSERT ON group_member
 FOR EACH ROW WHEN NEW.member_status = 'joined'
-    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) NOT IN ('recruiting', 'formed')
+    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) <> 'recruiting'
 BEGIN
     SELECT RAISE(ABORT, 'GROUP_CLOSED');
 END;
@@ -389,7 +401,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_member_group_open_rejoin
 BEFORE UPDATE OF member_status ON group_member
 FOR EACH ROW WHEN NEW.member_status = 'joined' AND OLD.member_status <> 'joined'
-    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) NOT IN ('recruiting', 'formed')
+    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) <> 'recruiting'
 BEGIN
     SELECT RAISE(ABORT, 'GROUP_CLOSED');
 END;
