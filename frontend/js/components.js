@@ -15,6 +15,7 @@ export function mySeatCard(me, { compact = false } = {}) {
       <h2 class="card-title">我的座位</h2>
       <p class="myseat-empty">目前沒有使用中的座位</p>
       <p class="muted small">選擇一間圖書館並點選綠色空位即可入座；也可以掃描座位上的 QR Code。</p>
+      <a class="btn btn-ghost btn-block" href="#/scan">掃描 QR Code 入座</a>
     </div>`;
   }
   const label = `${cur.library_name} ${cur.seat_no} 號座位`;

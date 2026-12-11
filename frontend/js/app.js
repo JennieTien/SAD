@@ -1,10 +1,11 @@
 // SPA 進入點：路由、導覽列、登入狀態、即時更新（SSE）。
 import { get, post } from './api.js';
-import { esc, avatar, startTicker, closeAllModals, toast } from './ui.js';
+import { esc, avatar, startTicker, closeAllModals, toast, effectiveTheme, toggleTheme } from './ui.js';
 import * as loginView from './views/login.js';
 import * as dashboardView from './views/dashboard.js';
 import * as libraryView from './views/library.js';
 import * as qrView from './views/qr.js';
+import * as scanView from './views/scan.js';
 import * as profileView from './views/profile.js';
 import * as adminView from './views/admin.js';
 import * as groupsView from './views/groups.js';
@@ -18,6 +19,7 @@ const routes = [
   { re: /^#\/libraries\/(\d+)$/, view: libraryView },
   { re: /^#\/libraries$/, view: libraryView },
   { re: /^#\/seat\/qr\/([\w-]+)$/, view: qrView },
+  { re: /^#\/scan$/, view: scanView },
   { re: /^#\/groups\/(\d+)$/, view: groupDetailView },
   { re: /^#\/groups(?:\/(rooms|lobby|mine|bookings))?$/, view: groupsView },
   { re: /^#\/profile(?:\/(\w+))?$/, view: profileView },
@@ -46,6 +48,7 @@ function currentHash() {
 }
 
 let renderSeq = 0;
+let firstRender = true;
 async function render() {
   const seq = ++renderSeq;
   const hash = currentHash();
@@ -79,12 +82,24 @@ async function render() {
     const instance = await route.view.mount(el, { state, params, navigate, reloadMe });
     if (seq !== renderSeq) { instance?.destroy?.(); return; }
     state.current = instance || null;
+    // 換頁後把焦點移到主內容，鍵盤與螢幕報讀器使用者不必從導覽列重新開始
+    if (!firstRender && !document.querySelector('.modal-backdrop')) {
+      (el.querySelector('[data-autofocus]') || el).focus({ preventScroll: true });
+    }
   } catch (e) {
     if (e.status === 401) return;
     el.innerHTML = `<div class="card error-card"><h2>載入失敗</h2><p>${esc(e.message)}</p>
       <button class="btn btn-primary" onclick="location.reload()">重新整理</button></div>`;
+  } finally {
+    firstRender = false;
   }
 }
+
+document.getElementById('skipLink')?.addEventListener('click', () => {
+  const main = document.getElementById('app');
+  main.focus();
+  main.scrollIntoView();
+});
 
 function sessionStorageSafeSet(k, v) { try { sessionStorage.setItem(k, v); } catch { /* 無痕模式 */ } }
 export function takeNextHash() {
@@ -97,7 +112,9 @@ function renderNav() {
   const me = state.me;
   const hash = currentHash();
   if (!me) {
-    nav.innerHTML = `<div class="nav-inner"><a class="brand" href="#/login">${logo()}<span class="brand-name">政大圖書館座位共享系統</span></a></div>`;
+    nav.innerHTML = `<div class="nav-inner"><a class="brand" href="#/login" aria-label="政大圖書館座位共享系統">${logo()}<span class="brand-name">政大圖書館座位共享系統</span></a>
+      <div class="nav-right">${themeButton()}</div></div>`;
+    bindThemeButton(nav);
     return;
   }
   const u = me.user;
@@ -106,26 +123,28 @@ function renderNav() {
   const active = (re) => (re.test(hash) ? ' active' : '');
   nav.innerHTML = `
     <div class="nav-inner">
-      <a class="brand" href="#/">${logo()}<span class="brand-name">政大圖書館座位共享系統</span></a>
+      <a class="brand" href="#/" aria-label="政大圖書館座位共享系統首頁">${logo()}<span class="brand-name">政大圖書館座位共享系統</span></a>
       <nav class="nav-links" aria-label="主要導覽">
         <a class="nav-link${active(/^#\/(dashboard)?$/)}" href="#/">首頁</a>
         <a class="nav-link${active(/^#\/libraries/)}" href="${libHref}">圖書館座位</a>
         <a class="nav-link${active(/^#\/groups/)}" href="#/groups">討論室揪團</a>
-        ${isAdmin ? `<a class="nav-link${active(/^#\/admin/)}" href="#/admin">館員後台</a>` : ''}
+        ${isAdmin ? `<a class="nav-link${active(/^#\/admin/)}" href="#/admin">館員後台</a>`
+    : `<a class="nav-link${active(/^#\/(scan|seat\/qr)/)}" href="#/scan">掃描入座</a>`}
       </nav>
       <div class="nav-right">
+        ${themeButton()}
         <a class="icon-btn bell" href="#/profile/notifications" aria-label="通知，${me.unread_notifications} 則未讀">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3a1.5 1.5 0 0 0-3 0v1.16A7 7 0 0 0 5 11v5l-2 2v1h18v-1Z"/></svg>
           ${me.unread_notifications ? `<span class="dot-count">${me.unread_notifications > 99 ? '99+' : me.unread_notifications}</span>` : ''}
         </a>
         <div class="user-menu">
-          <button type="button" class="user-btn" id="userMenuBtn" aria-haspopup="menu" aria-expanded="false">
+          <button type="button" class="user-btn" id="userMenuBtn" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(u.name)}的帳號選單">
             ${avatar(u.name)}<span class="user-name">${esc(u.name)}</span><span class="caret" aria-hidden="true">▾</span>
           </button>
           <div class="dropdown" id="userMenu" role="menu" hidden>
             <div class="dropdown-head">${esc(u.name)}<small>${isAdmin ? '圖書館管理員' : '學生'}・${esc(u.student_no_masked)}</small></div>
             <a role="menuitem" href="#/profile">我的個人檔案</a>
-            ${isAdmin ? '<a role="menuitem" href="#/admin">館員管理後台</a>' : '<a role="menuitem" href="#/profile/seat">我的座位</a>'}
+            ${isAdmin ? '<a role="menuitem" href="#/admin">館員管理後台</a>' : '<a role="menuitem" href="#/profile/seat">我的座位</a><a role="menuitem" href="#/scan">掃描 QR Code 入座</a>'}
             ${isAdmin ? '' : '<a role="menuitem" href="#/profile/groups">我的揪團</a>'}
             <a role="menuitem" href="#/profile/history">操作紀錄</a>
             <a role="menuitem" href="#/profile/reports">檢舉紀錄</a>
@@ -135,12 +154,50 @@ function renderNav() {
         </div>
       </div>
     </div>`;
+  bindThemeButton(nav);
   const btn = nav.querySelector('#userMenuBtn');
   const menu = nav.querySelector('#userMenu');
-  const toggle = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
-  btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(menu.hidden); });
+  const items = () => [...menu.querySelectorAll('[role="menuitem"]')];
+  const toggle = (open, focusFirst = false) => {
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open && focusFirst) items()[0]?.focus();
+  };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(menu.hidden, e.detail === 0); });
+  // 鍵盤操作：↓ 開啟並移到第一項、↑↓ 在選項間移動、Esc 關閉並回到按鈕
+  btn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); toggle(true, true); }
+  });
+  menu.addEventListener('keydown', (e) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    if (e.key === 'Home') { e.preventDefault(); list[0].focus(); }
+    if (e.key === 'End') { e.preventDefault(); list[list.length - 1].focus(); }
+    if (e.key === 'Escape') { toggle(false); btn.focus(); }
+    if (e.key === 'Tab') toggle(false);
+  });
   menu.addEventListener('click', (e) => { if (e.target.closest('a')) toggle(false); });
   nav.querySelector('#logoutBtn').addEventListener('click', logout);
+}
+
+function themeButton() {
+  const dark = effectiveTheme() === 'dark';
+  const icon = dark
+    ? '<path fill="currentColor" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5 1.5 3h-3L12 2Zm0 20-1.5-3h3L12 22ZM2 12l3-1.5v3L2 12Zm20 0-3 1.5v-3l3 1.5ZM4.9 4.9l3.2 1-2.1 2.1-1.1-3.1Zm14.2 14.2-3.2-1 2.1-2.1 1.1 3.1Zm0-14.2-1 3.2L16 6l3.1-1.1ZM4.9 19.1l1-3.2L8 18l-3.1 1.1Z"/>'
+    : '<path fill="currentColor" d="M20.7 14.6A8.5 8.5 0 0 1 9.4 3.3 8.5 8.5 0 1 0 20.7 14.6Z"/>';
+  const label = dark ? '切換為淺色模式' : '切換為深色模式';
+  return `<button type="button" class="icon-btn" id="themeBtn" aria-label="${label}" title="${label}">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${icon}</svg></button>`;
+}
+function bindThemeButton(nav) {
+  nav.querySelector('#themeBtn')?.addEventListener('click', () => {
+    const next = toggleTheme();
+    renderNav();
+    document.getElementById('themeBtn')?.focus();
+    toast(next === 'dark' ? '已切換為深色模式' : '已切換為淺色模式', 'info', 1800);
+  });
 }
 
 document.addEventListener('click', (e) => {

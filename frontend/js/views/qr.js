@@ -14,7 +14,7 @@ export async function mount(el, { state, params, navigate }) {
     } catch (e) {
       if (e.status === 401) throw e;
       el.innerHTML = `<div class="card narrow center"><h1>QR Code 無效</h1><p class="muted">${esc(e.message)}</p>
-        <a class="btn btn-primary" href="#/">回首頁</a></div>`;
+        <div class="btn-row"><a class="btn btn-primary" href="#/scan">重新掃描</a><a class="btn btn-ghost" href="#/">回首頁</a></div></div>`;
       return;
     }
     const seat = info.seat;

@@ -38,36 +38,67 @@ def law_id(conn):
     return conn.execute("SELECT library_id FROM library WHERE code = 'law'").fetchone()[0]
 
 
+def seat_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM seat").fetchone()[0]
+
+
+def law_rows(conn):
+    """法學院目前的座位配置（CSV 列），座位數與位置依 seed 的平面圖而定，不寫死。"""
+    return [["law", r["seat_no"], r["zone"] or "", r["pos_row"], r["pos_col"]]
+            for r in conn.execute("SELECT seat_no, zone, pos_row, pos_col FROM seat WHERE library_id = ? "
+                                  "ORDER BY CAST(seat_no AS INTEGER)", (law_id(conn),))]
+
+
+def demo_zone_csv(conn, tmp_path, name="demo_zones.csv"):
+    """把法學院座位改成「示範 A 區／示範 B 區」（前半 A、後半 B），位置不變。"""
+    rows = law_rows(conn)
+    half = len(rows) // 2
+    for k, r in enumerate(rows):
+        r[2] = "示範 A 區" if k < half else "示範 B 區"
+    return write_csv(tmp_path, rows, name), rows
+
+
 # ---------------------------------------------------------------- CSV 匯入：成功情境
 
-def test_import_sample_csv_updates_layout_and_keeps_qr(conn, fresh_db, client, users):
+def test_import_csv_updates_layout_and_keeps_qr(conn, fresh_db, tmp_path, client, users):
     before_token = law_seat(conn, 1)["qr_token"]
-    result = import_seats.import_csv(SAMPLE, path=fresh_db)
-    assert result.inserted == 0 and result.updated + result.unchanged == 24
-    assert result.libraries == {"法學院圖書館": 24}
+    before_available = client.get(f"/api/libraries/{law_id(conn)}/seats", headers=users["A"]).json()["library"]["available"]
+    path, rows = demo_zone_csv(conn, tmp_path)
+    n = len(rows)
+    result = import_seats.import_csv(path, path=fresh_db)
+    assert result.inserted == 0 and result.updated + result.unchanged == n and result.updated > 0
+    assert result.libraries == {"法學院圖書館": n}
 
     s1 = law_seat(conn, 1)
-    assert (s1["zone"], s1["pos_row"], s1["pos_col"]) == ("示範 A 區", 1, 1)
+    assert s1["zone"] == "示範 A 區"
     assert s1["qr_token"] == before_token            # 既有座位的 QR Code 不變，不需重印
-    assert law_seat(conn, 24)["zone"] == "示範 B 區"
+    assert law_seat(conn, rows[-1][1])["zone"] == "示範 B 區"
     lib = conn.execute("SELECT total_seats, layout_cols FROM library WHERE code = 'law'").fetchone()
-    assert (lib["total_seats"], lib["layout_cols"]) == (24, 4)
+    assert (lib["total_seats"], lib["layout_cols"]) == (n, max(r[4] for r in rows))
 
     # API 與座位圖立即反映新配置；使用中的座位狀態不受影響
     data = client.get(f"/api/libraries/{law_id(conn)}/seats", headers=users["A"]).json()
-    assert data["library"]["layout_cols"] == 4
+    assert data["library"]["layout_cols"] == max(r[4] for r in rows)
     assert {s["zone"] for s in data["seats"]} == {"示範 A 區", "示範 B 區"}
-    assert data["library"]["available"] == 6            # seed：法學院 6 個空位
+    assert data["library"]["available"] == before_available
+
+
+def test_sample_csv_is_valid(tmp_path):
+    """範例 CSV 本身格式正確（座位數與 seed 的平面圖不同，只檢查格式）。"""
+    rows = import_seats.read_csv(SAMPLE)
+    assert len(rows) == 24 and {r["library"] for r in rows} == {"law"}
 
 
 def test_import_new_seat_gets_random_token_and_is_usable(conn, fresh_db, tmp_path, client, users):
-    rows = [["law", n, "", (n - 1) // 6 + 1, (n - 1) % 6 + 1] for n in range(1, 25)]
-    rows.append(["法學院圖書館", "25", "新增區", 5, 1])        # 也可以用完整館名
+    rows = law_rows(conn)
+    n = len(rows)
+    new_no = str(n + 1000)
+    rows.append(["法學院圖書館", new_no, "新增區", max(r[3] for r in rows) + 1, 1])   # 也可以用完整館名
     result = import_seats.import_csv(write_csv(tmp_path, rows), path=fresh_db)
     assert result.inserted == 1
-    s25 = law_seat(conn, 25)
+    s25 = law_seat(conn, new_no)
     assert s25["is_active"] == 1 and len(s25["qr_token"]) >= 20
-    assert conn.execute("SELECT total_seats FROM library WHERE code = 'law'").fetchone()[0] == 25
+    assert conn.execute("SELECT total_seats FROM library WHERE code = 'law'").fetchone()[0] == n + 1
     res = client.post("/api/sessions", json={"seat_id": s25["seat_id"]}, headers=users["A"])
     assert res.status_code == 201
 
@@ -81,16 +112,18 @@ def test_import_swapping_positions(conn, fresh_db, tmp_path):
 
 def test_export_then_import_is_noop(conn, fresh_db, tmp_path):
     out = tmp_path / "export.csv"
-    assert import_seats.export_csv(out, path=fresh_db) == 162
+    total = seat_count(conn)
+    assert import_seats.export_csv(out, path=fresh_db) == total
     before = snapshot(conn)
     result = import_seats.import_csv(out, path=fresh_db)
-    assert result.unchanged == 162 and result.inserted == result.updated == result.deactivated == 0
+    assert result.unchanged == total and result.inserted == result.updated == result.deactivated == 0
     assert snapshot(conn) == before
 
 
-def test_dry_run_writes_nothing(conn, fresh_db):
+def test_dry_run_writes_nothing(conn, fresh_db, tmp_path):
+    path, _ = demo_zone_csv(conn, tmp_path)
     before = snapshot(conn)
-    result = import_seats.import_csv(SAMPLE, path=fresh_db, dry_run=True)
+    result = import_seats.import_csv(path, path=fresh_db, dry_run=True)
     assert result.dry_run and result.updated > 0
     assert snapshot(conn) == before
 
@@ -107,7 +140,7 @@ def test_deactivate_missing_seats(conn, fresh_db, tmp_path, client, users):
             if r["seat_no"] != removed]
     rows = [["law", r["seat_no"], "", r["pos_row"], r["pos_col"]] for r in keep]
     result = import_seats.import_csv(write_csv(tmp_path, rows), path=fresh_db, deactivate_missing=True)
-    assert result.deactivated == 1 and result.libraries == {"法學院圖書館": 23}
+    assert result.deactivated == 1 and result.libraries == {"法學院圖書館": len(keep)}
 
     seat = law_seat(conn, removed)
     assert seat["is_active"] == 0
@@ -118,7 +151,7 @@ def test_deactivate_missing_seats(conn, fresh_db, tmp_path, client, users):
     assert client.get(f"/api/seats/qr/{seat['qr_token']}", headers=users["A"]).status_code == 404
 
     # 再匯入一次完整 CSV（含該座位）即可重新啟用
-    rows.append(["law", removed, "", 99, 1])
+    rows.append(["law", removed, "", max(r[3] for r in rows) + 1, 1])
     result = import_seats.import_csv(write_csv(tmp_path, rows, "again.csv"), path=fresh_db)
     assert result.reactivated == 1 and law_seat(conn, removed)["is_active"] == 1
 
@@ -180,10 +213,11 @@ def test_position_conflict_with_unlisted_seat(conn, fresh_db, tmp_path):
     assert snapshot(conn) == before
 
 
-def test_cli(fresh_db, tmp_path, monkeypatch, capsys):
+def test_cli(conn, fresh_db, tmp_path, monkeypatch, capsys):
     out = tmp_path / "cli.csv"
     assert import_seats.main(["--export", str(out)]) == 0
-    assert import_seats.main([str(SAMPLE), "--dry-run"]) == 0
+    demo, _ = demo_zone_csv(conn, tmp_path)
+    assert import_seats.main([str(demo), "--dry-run"]) == 0
     assert "預覽" in capsys.readouterr().out
     bad = write_csv(tmp_path, [["law", "1", "", 1, 1], ["law", "1", "", 1, 2]], "bad.csv")
     assert import_seats.main([str(bad)]) == 1
@@ -194,10 +228,11 @@ def test_cli(fresh_db, tmp_path, monkeypatch, capsys):
 
 def test_regen_qr_tokens(conn, fresh_db, client, users):
     old = dict(conn.execute("SELECT seat_id, qr_token FROM seat").fetchall())
-    assert seed.regenerate_qr_tokens(path=fresh_db) == 162
+    total = seat_count(conn)
+    assert seed.regenerate_qr_tokens(path=fresh_db) == total
     new = dict(conn.execute("SELECT seat_id, qr_token FROM seat").fetchall())
 
-    assert len(set(new.values())) == 162                         # 每個 token 都不同
+    assert len(set(new.values())) == total                        # 每個 token 都不同
     assert all(new[i] != old[i] for i in old)                    # 全部都換掉了
     assert all(len(t) >= 20 and re.fullmatch(r"[A-Za-z0-9_-]+", t) for t in new.values())
     # 不可預測：不再是 seed 的「館別代碼前兩碼 + 12 位十六進位」格式

@@ -12,16 +12,18 @@ export async function mount(el, { state }) {
 
   function draw(me, libraries) {
     const totalAvail = libraries.reduce((s, l) => s + l.available, 0);
-    const best = [...libraries].sort((a, b) => b.available / b.total_seats - a.available / a.total_seats)[0];
+    const best = recommendLibrary(libraries);
     const r = me.rules;
     el.innerHTML = `
       <section class="page-head">
         <div>
           <p class="eyebrow">${esc(todayLong())}</p>
           <h1>歡迎回來，${esc(me.user.name)}</h1>
-          <p class="muted">目前五館共有 <strong class="num">${totalAvail}</strong> 個空位${best ? `，<strong>${esc(best.name)}</strong> 空位比例最高` : ''}。</p>
+          <p class="muted">目前五館共有 <strong class="num">${totalAvail}</strong> 個空位${best ? `，<strong>${esc(best.name)}</strong> 空位比例最高` : '，目前沒有空位'}。</p>
         </div>
       </section>
+
+      ${recommendCard(best, me)}
 
       <div class="dash-grid">
         <div class="dash-side">
@@ -55,6 +57,34 @@ export async function mount(el, { state }) {
 
   await load();
   return { refresh: load };
+}
+
+// 推薦空位：空位比例最高的圖書館；比例相同時空位數多者優先，再相同則依原本館別順序。
+// 只用後端回傳的即時數字計算，所以推薦結果一定與畫面上的空位數一致。沒有任何空位時回傳 null。
+export function recommendLibrary(libraries) {
+  return libraries
+    .map((l, i) => ({ l, i, ratio: l.total_seats ? l.available / l.total_seats : 0 }))
+    .filter((x) => x.l.available > 0)
+    .sort((a, b) => b.ratio - a.ratio || b.l.available - a.l.available || a.i - b.i)[0]?.l || null;
+}
+
+function recommendCard(best, me) {
+  if (!best) {
+    return `<div class="card recommend recommend-none" role="status">
+      <h2 class="card-title">推薦空位</h2>
+      <p>目前五間圖書館都已額滿，可以稍後再看看，或留意「暫離超時」的座位。</p></div>`;
+  }
+  const pct = Math.round((best.available / best.total_seats) * 100);
+  const here = me.current_seat?.library_id === best.library_id;
+  return `<div class="card recommend">
+    <div class="recommend-text">
+      <h2 class="card-title">推薦空位</h2>
+      <p><strong class="recommend-name">${esc(best.name)}</strong>
+        目前有 <strong class="num">${best.available}</strong> / ${best.total_seats} 個空位（${pct}%），是五館中空位比例最高的。
+        ${here ? '<span class="pill tone-info">你就在這裡</span>' : ''}</p>
+    </div>
+    <a class="btn btn-primary" href="#/libraries/${best.library_id}?filter=available">一鍵前往空位</a>
+  </div>`;
 }
 
 function libCard(l, me) {

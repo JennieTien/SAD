@@ -9,3 +9,5 @@ backend/data/
 venv/
 .env
 .claude/settings.local.json
+tools/shots/
+.venv-fe/

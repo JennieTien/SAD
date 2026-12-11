@@ -257,7 +257,10 @@ def test_report_note_validation(client, users, free_seat):
 # ---------------------------------------------------------------- 座位樓層（CSV 匯入）
 
 def test_import_floor_column(conn, fresh_db, tmp_path):
-    rows = [["law", n, "閱覽區", (n - 1) // 6 + 1, (n - 1) % 6 + 1, "3F"] for n in range(1, 25)]
+    # 法學院目前的座位（座位數依 seed 的平面圖而定），全部改成 3F
+    rows = [["law", r["seat_no"], "閱覽區", r["pos_row"], r["pos_col"], "3F"]
+            for r in conn.execute("SELECT s.seat_no, s.pos_row, s.pos_col FROM seat s JOIN library l ON l.library_id = s.library_id "
+                                  "WHERE l.code = 'law'")]
     path = tmp_path / "with_floor.csv"
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)

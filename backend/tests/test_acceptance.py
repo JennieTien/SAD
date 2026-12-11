@@ -366,8 +366,10 @@ def test_away_timer_is_server_side_and_survives_reload(client, users, free_seat)
     clock.advance(minutes=11, seconds=28)
     cur = me(client, users["A"])["current_seat"]     # 等同重新整理
     assert cur["status"] == "away"
-    assert cur["away_elapsed_seconds"] == 11 * 60 + 28
-    assert cur["away_remaining_seconds"] == config.AWAY_LIMIT_MINUTES * 60 - (11 * 60 + 28)
+    # 時鐘是「真實時間 + 偏移」，兩次請求之間可能剛好跨過一秒，容許 1 秒誤差
+    extra = cur["away_elapsed_seconds"] - (11 * 60 + 28)
+    assert extra in (0, 1)
+    assert cur["away_remaining_seconds"] == config.AWAY_LIMIT_MINUTES * 60 - (11 * 60 + 28) - extra
     assert cur["is_overdue"] is False
 
 
@@ -433,9 +435,10 @@ def test_report_missing_session(client, users):
 def test_libraries_are_isolated(client, users, conn):
     libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
     assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商學院圖書館", "法學院圖書館", "綜院圖書館"]
+    # 五館都依平面圖：中正（2F～4F 共 1308 席）、達賢（2F～7F 共 683 席）、商學院（233 席）、法學院（2F 共 168 席）、綜院（B1～2F 共 270 席）
     # 暫離含「已檢舉、等待館員處理」的座位（seed：暫離 + 已檢舉）
-    expected = {"中正圖書館": (48, 12, 9 + 3), "達賢圖書館": (36, 7, 6 + 2), "商學院圖書館": (30, 5, 4 + 1),
-                "法學院圖書館": (24, 6, 3 + 1), "綜院圖書館": (24, 8, 2 + 1)}
+    expected = {"中正圖書館": (1308, 327, 245 + 3), "達賢圖書館": (683, 133, 114 + 2), "商學院圖書館": (233, 39, 31 + 2),
+                "法學院圖書館": (168, 42, 21 + 1), "綜院圖書館": (270, 90, 22 + 1)}
     all_ids = set()
     for l in libs:
         total, avail, away = expected[l["name"]]
@@ -498,7 +501,7 @@ def test_profile_masks_student_no(client, users):
 def test_statistics(client, users):
     data = client.get("/api/admin/statistics", headers=users["admin"]).json()
     t = data["totals"]
-    assert t["seats"] == 162 and t["available"] == 38
+    assert t["seats"] == 2662 and t["available"] == 631   # 中正 1308、達賢 683、商學院 233、法學院 168、綜院 270 席
     assert len(data["daily_sits"]) == 7 and len(data["libraries"]) == 5
     assert t["reports_total"] >= t["reports_established"] >= 0
     assert t["violations_total"] > 0
