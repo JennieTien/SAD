@@ -75,7 +75,7 @@ LIBRARIES = [
 # 這些座位一定保持空位，方便直接執行驗收測試 T1（中正 5 號 → 達賢 3 號）
 RESERVED_AVAILABLE = {"zhongzheng": {"5"}, "daxian": {"3"}}
 
-SEED_STUDENT_COUNT = 2500  # 需大於所有館「使用中＋暫離＋待回座」座位總數
+SEED_STUDENT_COUNT = 2500  # 需大於所有館「使用中＋暫離（含已檢舉）」座位總數
 HISTORY_DAYS = 7
 RANDOM_SEED = 20261202
 

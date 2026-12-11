@@ -59,7 +59,7 @@ export async function mount(el, { reloadMe, navigate }) {
         ${demo.enabled ? `
           <div class="demo-box">
             <h3>測試帳號快速登入</h3>
-            <p class="muted small">示範模式專用。可隨時登出切換帳號，用來測試雙人檢舉、揪團成團等多人情境。</p>
+            <p class="muted small">示範模式專用。可隨時登出切換帳號，用來測試超時檢舉、揪團成團等多人情境。</p>
             <div class="demo-accounts">
               ${demo.accounts.map((a) => `
                 <button type="button" class="demo-account" data-no="${esc(a.student_no)}">
