@@ -9,13 +9,14 @@
 
 CSV 欄位（第一列為標題，UTF-8，可用 Excel 另存「CSV UTF-8」）：
 
-    library,seat_no,zone,pos_row,pos_col
-    law,1,閱覽區 A,1,1
+    library,seat_no,zone,pos_row,pos_col[,floor]
+    law,1,閱覽區 A,1,1,2F
 
 - library：圖書館代碼（zhongzheng / daxian / commerce / law / social）或完整名稱（例如「法學院圖書館」）
 - seat_no：座位編號（同一館不可重複）
 - zone：區域名稱（可空白）
 - pos_row / pos_col：座位圖上的列與欄（正整數，同一館同一位置不可重複）
+- floor：樓層（選填欄位，例如 2F；顯示在管理員端的檢舉案件）。CSV 沒有這一欄時，既有座位的樓層不變。
 
 規則：
 - 以（館別, 座位編號）比對：已存在的座位更新區域與位置，QR token 不變；新座位自動以 secrets 產生 QR token。
@@ -34,6 +35,7 @@ from pathlib import Path
 from . import db
 
 REQUIRED_COLUMNS = ("library", "seat_no", "zone", "pos_row", "pos_col")
+OPTIONAL_COLUMNS = ("floor",)
 
 
 class ImportError_(Exception):
@@ -53,6 +55,8 @@ class SeatRow:
     zone: str | None
     pos_row: int
     pos_col: int
+    floor: str | None = None
+    floor_given: bool = False      # CSV 有 floor 欄位時才更新樓層
 
 
 @dataclass
@@ -144,7 +148,12 @@ def validate(conn, rows: list[dict]) -> list[SeatRow]:
             continue
         seen_no[key_no] = line
         seen_pos[key_pos] = line
-        seats.append(SeatRow(line, lib["library_id"], lib["name"], seat_no, r["zone"] or None, pos_row, pos_col))
+        floor = (r.get("floor") or None) if "floor" in r else None
+        if floor and len(floor) > 20:
+            errors.append(f"第 {line} 行：樓層過長（最多 20 字）")
+            continue
+        seats.append(SeatRow(line, lib["library_id"], lib["name"], seat_no, r["zone"] or None, pos_row, pos_col,
+                             floor=floor, floor_given="floor" in r))
 
     if errors:
         raise ImportError_(errors)
@@ -198,17 +207,19 @@ def import_rows(conn, seats: list[SeatRow], *, deactivate_missing=False, dry_run
                 try:
                     if old is None:
                         conn.execute(
-                            "INSERT INTO seat(library_id, seat_no, qr_token, zone, pos_row, pos_col, is_active) "
-                            "VALUES (?, ?, ?, ?, ?, ?, 1)",
-                            (lib_id, r.seat_no, new_qr_token(), r.zone, r.pos_row, r.pos_col))
+                            "INSERT INTO seat(library_id, seat_no, qr_token, zone, pos_row, pos_col, floor, is_active) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+                            (lib_id, r.seat_no, new_qr_token(), r.zone, r.pos_row, r.pos_col, r.floor))
                         result.inserted += 1
                     else:
+                        floor = r.floor if r.floor_given else old["floor"]
                         conn.execute(
-                            "UPDATE seat SET zone = ?, pos_row = ?, pos_col = ?, is_active = 1 WHERE seat_id = ?",
-                            (r.zone, r.pos_row, r.pos_col, old["seat_id"]))
+                            "UPDATE seat SET zone = ?, pos_row = ?, pos_col = ?, floor = ?, is_active = 1 "
+                            "WHERE seat_id = ?",
+                            (r.zone, r.pos_row, r.pos_col, floor, old["seat_id"]))
                         if not old["is_active"]:
                             result.reactivated += 1
-                        elif (old["zone"], old["pos_row"], old["pos_col"]) == (r.zone, r.pos_row, r.pos_col):
+                        elif (old["zone"], old["pos_row"], old["pos_col"], old["floor"]) ==                                 (r.zone, r.pos_row, r.pos_col, floor):
                             result.unchanged += 1
                         else:
                             result.updated += 1
@@ -252,7 +263,7 @@ def export_csv(out_path, *, path=None) -> int:
     conn = db.connect(path)
     try:
         rows = conn.execute(
-            "SELECT l.code, s.seat_no, s.zone, s.pos_row, s.pos_col FROM seat s "
+            "SELECT l.code, s.seat_no, s.zone, s.pos_row, s.pos_col, s.floor FROM seat s "
             "JOIN library l ON l.library_id = s.library_id WHERE s.is_active = 1 "
             "ORDER BY l.sort_order, l.library_id, s.pos_row, s.pos_col").fetchall()
     finally:
@@ -260,9 +271,9 @@ def export_csv(out_path, *, path=None) -> int:
     # utf-8-sig：讓 Excel 直接開啟不會亂碼
     with open(out_path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(REQUIRED_COLUMNS)
+        w.writerow(REQUIRED_COLUMNS + OPTIONAL_COLUMNS)
         for r in rows:
-            w.writerow([r["code"], r["seat_no"], r["zone"] or "", r["pos_row"], r["pos_col"]])
+            w.writerow([r["code"], r["seat_no"], r["zone"] or "", r["pos_row"], r["pos_col"], r["floor"] or ""])
     return len(rows)
 
 

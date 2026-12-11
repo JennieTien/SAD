@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS seat (
     seat_no     TEXT    NOT NULL,
     qr_token    TEXT    NOT NULL UNIQUE,
     zone        TEXT,                              -- 區域名稱（示範用）
+    floor       TEXT,                              -- 樓層（可空白；由座位 CSV 匯入）
     pos_row     INTEGER NOT NULL,                  -- 示範座位圖位置
     pos_col     INTEGER NOT NULL,
     is_active   INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
@@ -49,7 +50,9 @@ CREATE TABLE IF NOT EXISTS auth_token (
     token_hash  TEXT    PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(user_id),
     created_at  TEXT    NOT NULL,
-    expires_at  TEXT    NOT NULL
+    expires_at  TEXT    NOT NULL,
+    -- user：學生端／館員後台；staff：圖書館管理員端（共用帳號），兩種權杖互不通用
+    scope       TEXT    NOT NULL DEFAULT 'user' CHECK (scope IN ('user', 'staff'))
 );
 
 -- 政大信箱驗證碼登入 -------------------------------------------------------
@@ -108,6 +111,8 @@ END;
 --   upheld    館員收走物品並確認，座位釋出並記違規
 --   revoked   館員撤銷（誤檢舉）
 --   closed    使用者主動離座／換座／館員釋出，檢舉自然結束
+-- 管理員端的案件狀態由此推導：pending 且未開始處理 = 待處理；pending 且已開始處理 = 處理中；
+-- upheld = 已釋出。紀錄一律保留、不刪除。
 CREATE TABLE IF NOT EXISTS report (
     report_id          INTEGER PRIMARY KEY,
     session_id         INTEGER NOT NULL REFERENCES seat_session(session_id),
@@ -119,6 +124,10 @@ CREATE TABLE IF NOT EXISTS report (
     reviewed_at        TEXT,
     review_action      TEXT CHECK (review_action IS NULL OR review_action IN ('confirm', 'revoke')),
     review_note        TEXT,
+    reporter_note      TEXT,                       -- 檢舉者的補充說明（選填）
+    processing_started_at TEXT,                    -- 管理員按下「開始處理」的時間
+    processing_by      INTEGER REFERENCES users(user_id),
+    released_at        TEXT,                       -- 館員確認並釋出座位的時間（只會寫入一次）
     -- 規則 3：同一使用者不能重複檢舉同一筆 session
     UNIQUE (session_id, reporter_id)
 );
@@ -137,6 +146,14 @@ BEFORE UPDATE OF reporter_id, session_id ON report
 FOR EACH ROW WHEN NEW.reporter_id = (SELECT user_id FROM seat_session WHERE session_id = NEW.session_id)
 BEGIN
     SELECT RAISE(ABORT, 'SELF_REPORT');
+END;
+
+-- 釋出時間一經寫入就不可再改（避免重複釋出覆蓋紀錄）
+CREATE TRIGGER IF NOT EXISTS trg_report_release_once
+BEFORE UPDATE OF released_at ON report
+FOR EACH ROW WHEN OLD.released_at IS NOT NULL AND NEW.released_at IS NOT OLD.released_at
+BEGIN
+    SELECT RAISE(ABORT, 'ALREADY_RELEASED');
 END;
 
 -- 10.6 VIOLATION -------------------------------------------------------

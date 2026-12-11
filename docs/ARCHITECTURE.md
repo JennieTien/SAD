@@ -37,6 +37,8 @@ FastAPI ── routers（驗證、權限、輸入格式）
 | 違規次數由資料推導 | 只新增／撤銷 `violation` 紀錄 | 觸發器自動維護 `users.violation_count` |
 | 時間判斷 | 全部使用後端 `clock.now()`；API 回傳剩餘秒數 | — |
 | 不信任前端 user_id | 身分只來自登入權杖 | 權杖只存 SHA-256 雜湊 |
+| 管理員端與學生端權限分開 | `require_staff` 只接受 `scope='staff'`；`get_current_user` 只接受 `scope='user'` | `auth_token.scope` |
+| 檢舉不直接釋出、釋出只執行一次 | 管理員端二次確認（`confirm: true`）後，`_confirm_and_release()` 在同一交易內更新檢舉與座位紀錄；條件式 UPDATE 防止重複 | `trg_report_release_once`（`released_at` 寫入後不可再改） |
 
 併發：`BEGIN IMMEDIATE` 在交易一開始就取得寫入鎖，所有「讀取→檢查→寫入」在同一把鎖內完成；部分唯一索引是最後防線。測試 T8 以兩條執行緒同時搶同一座位，重複 5 次，每次只有一人成功。
 
@@ -108,6 +110,7 @@ GROUP_INVITATION 1 ─── 0..1 GROUP_CHAT 1 ─── * CHAT_MESSAGE * ──
 - `REPORT` 新增 `threshold_reached` 與覆核欄位（`reviewed_by`、`reviewed_at`、`review_action`、`review_note`）。
 - `VIOLATION` 新增 `revoked_at`、`revoked_by`：撤銷不刪除。
 - 另建 `activity_log`（操作紀錄）、`notification`（站內通知）、`auth_token`、`app_meta`。
+- 圖書館管理員端：`REPORT` 新增 `reporter_note`、`processing_started_at`、`processing_by`、`released_at`；`SEAT` 新增 `floor`；`auth_token` 新增 `scope`（`user`／`staff`）。案件狀態由 `report.status` 與 `processing_started_at` 推導（待處理／處理中／已釋出／已結束）。
 
 ## 5. 三人分工建議
 

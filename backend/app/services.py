@@ -422,10 +422,13 @@ def leave(conn, user, session_id) -> dict:
 # 檢舉
 # ---------------------------------------------------------------------------
 
-def file_report(conn, user, session_id) -> dict:
-    """檢舉暫離超時的座位：1 人檢舉即通知館員到場處理，座位暫不釋出。"""
+def file_report(conn, user, session_id, note=None) -> dict:
+    """檢舉暫離超時的座位：1 人檢舉即通知館員到場處理，座位暫不釋出。note 為選填的補充說明。"""
     _require_student(user)
     now = clock.now()
+    note = (note or "").strip() or None
+    if note and len(note) > 200:
+        raise ApiError(422, "NOTE_TOO_LONG", "補充說明最多 200 字")
     with transaction(conn):
         sweep(conn, now)
         s = get_session(conn, session_id)
@@ -449,8 +452,9 @@ def file_report(conn, user, session_id) -> dict:
             raise ApiError(409, "ALREADY_REPORTED", "已有同學檢舉此座位，正在等待館員處理")
         try:
             cur = conn.execute(
-                "INSERT INTO report(session_id, reporter_id, created_at, status) VALUES (?, ?, ?, 'pending')",
-                (session_id, user["user_id"], clock.iso(now)),
+                "INSERT INTO report(session_id, reporter_id, created_at, status, reporter_note) "
+                "VALUES (?, ?, ?, 'pending', ?)",
+                (session_id, user["user_id"], clock.iso(now), note),
             )
         except sqlite3.IntegrityError as exc:
             if "SELF_REPORT" in str(exc):
@@ -499,6 +503,43 @@ def admin_release(conn, admin, seat_id, *, reason=None, record_violation=False) 
             "violation_recorded": bool(record_violation)}
 
 
+def _confirm_and_release(conn, actor, r, s, note, now):
+    """館員確認檢舉並釋出座位（必須在交易內呼叫）。
+
+    同一個交易內：檢舉改為已釋出並記錄時間 → 結束原使用者的座位紀錄（座位變回空位，
+    原使用者之後的暫離／回座／離座操作都會被拒絕）→ 記違規 → 通知。交易結束時 state_version
+    遞增，學生端會即時收到更新。
+    """
+    if r["status"] == "upheld":
+        raise ApiError(409, "ALREADY_RELEASED", "此案件已釋出座位，不可重複釋出")
+    if r["status"] != "pending" or s["status"] != "away":
+        raise ApiError(409, "REPORT_NOT_PENDING", "使用者已回座或離座，此檢舉已結束，無法釋出座位")
+    n = clock.iso(now)
+    cur = conn.execute(
+        "UPDATE report SET reviewed_by = ?, reviewed_at = ?, review_action = 'confirm', review_note = ?, "
+        "released_at = ?, processing_started_at = COALESCE(processing_started_at, ?), "
+        "processing_by = COALESCE(processing_by, ?) "
+        "WHERE report_id = ? AND status = 'pending' AND released_at IS NULL",
+        (actor["user_id"], n, note, n, n, actor["user_id"], r["report_id"]))
+    if cur.rowcount != 1:
+        raise ApiError(409, "ALREADY_RELEASED", "此案件已釋出座位，不可重複釋出")
+    detail = f"確認檢舉 #{r['report_id']}，館員已收走物品並釋出座位（違規 +1）" + (f"：{note}" if note else "")
+    log_action(conn, "admin_confirm_report", user_id=s["user_id"], actor_id=actor["user_id"],
+               session_id=s["session_id"], seat_id=s["seat_id"], detail=detail, at=now)
+    _end_session(conn, s, "admin_release", actor_id=actor["user_id"], now=now,
+                 report_status="upheld", detail=detail)
+    conn.execute(
+        "INSERT INTO violation(session_id, user_id, created_at, reason) VALUES (?, ?, ?, ?)",
+        (s["session_id"], s["user_id"], n,
+         f"暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘經同學檢舉，館員確認後釋出座位"),
+    )
+    notify(conn, s["user_id"], "admin_release", "座位已被館員釋出",
+           f"你在{seat_label(s)}的座位因暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘被檢舉，"
+           f"館員已收走物品並釋出座位，違規次數 +1。物品請洽圖書館櫃台。", at=now)
+    notify(conn, r["reporter_id"], "report_upheld", "你的檢舉已處理",
+           f"你檢舉的{seat_label(s)}已由館員確認並釋出，現在可以入座。", at=now)
+
+
 def admin_review(conn, admin, report_id, action, note=None) -> dict:
     """confirm：館員已收走物品，釋出座位並記違規一次。revoke：撤銷誤檢舉。"""
     if action not in ("confirm", "revoke"):
@@ -519,26 +560,7 @@ def admin_review(conn, admin, report_id, action, note=None) -> dict:
         if action == "confirm":
             if r["status"] == "upheld":
                 raise ApiError(409, "ALREADY_CONFIRMED", "此檢舉已經確認，座位已釋出")
-            if r["status"] != "pending" or s["status"] != "away":
-                raise ApiError(409, "REPORT_NOT_PENDING", "使用者已回座或離座，此檢舉已結束，無法釋出座位")
-            conn.execute(
-                "UPDATE report SET reviewed_by = ?, reviewed_at = ?, review_action = 'confirm', review_note = ? "
-                "WHERE report_id = ?", (admin["user_id"], clock.iso(now), note, report_id))
-            detail = f"確認檢舉 #{report_id}，館員已收走物品並釋出座位（違規 +1）" + (f"：{note}" if note else "")
-            log_action(conn, "admin_confirm_report", user_id=s["user_id"], actor_id=admin["user_id"],
-                       session_id=s["session_id"], seat_id=s["seat_id"], detail=detail, at=now)
-            _end_session(conn, s, "admin_release", actor_id=admin["user_id"], now=now,
-                         report_status="upheld", detail=detail)
-            conn.execute(
-                "INSERT INTO violation(session_id, user_id, created_at, reason) VALUES (?, ?, ?, ?)",
-                (s["session_id"], s["user_id"], clock.iso(now),
-                 f"暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘經同學檢舉，館員確認後釋出座位"),
-            )
-            notify(conn, s["user_id"], "admin_release", "座位已被館員釋出",
-                   f"你在{seat_label(s)}的座位因暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘被檢舉，"
-                   f"館員已收走物品並釋出座位，違規次數 +1。物品請洽圖書館櫃台。", at=now)
-            notify(conn, r["reporter_id"], "report_upheld", "你的檢舉已處理",
-                   f"你檢舉的{seat_label(s)}已由館員確認並釋出，現在可以入座。", at=now)
+            _confirm_and_release(conn, admin, r, s, note, now)
             outcome.update(released=True, session_status="ended")
             return outcome
 
@@ -565,3 +587,70 @@ def admin_review(conn, admin, report_id, action, note=None) -> dict:
         log_action(conn, "admin_revoke_report", user_id=s["user_id"], actor_id=admin["user_id"],
                    session_id=s["session_id"], seat_id=s["seat_id"], detail=detail, at=now)
     return outcome
+
+
+# ---------------------------------------------------------------------------
+# 圖書館管理員端：檢舉案件（待處理 → 處理中 → 已釋出）
+# ---------------------------------------------------------------------------
+
+CASE_STATUS = {
+    "pending": "待處理",
+    "processing": "處理中",
+    "released": "已釋出",
+    "ended": "已結束",       # 館員處理前使用者已回座／離座，或在館員後台被撤銷：不需要再處理
+}
+ENDED_REASON = {
+    "cleared": "使用者在館員處理前已回座，檢舉自動解除",
+    "closed": "使用者在館員處理前已離座，座位已空出",
+    "revoked": "已在館員後台撤銷",
+}
+
+
+def case_status(report_row) -> str:
+    if report_row["status"] == "upheld":
+        return "released"
+    if report_row["status"] == "pending":
+        return "processing" if report_row["processing_started_at"] else "pending"
+    return "ended"
+
+
+def staff_start_processing(conn, staff, report_id) -> dict:
+    """管理員按下「開始處理」：記錄開始處理時間，案件變成「處理中」。座位狀態不變。"""
+    now = clock.now()
+    with transaction(conn):
+        sweep(conn, now)
+        r = conn.execute("SELECT * FROM report WHERE report_id = ?", (report_id,)).fetchone()
+        if not r:
+            raise ApiError(404, "REPORT_NOT_FOUND", "找不到此檢舉案件")
+        status = case_status(r)
+        if status == "released":
+            raise ApiError(409, "ALREADY_RELEASED", "此案件已釋出座位")
+        if status == "ended":
+            raise ApiError(409, "REPORT_NOT_PENDING", "使用者已回座或離座，此案件已結束，不需要處理")
+        if status == "processing":
+            raise ApiError(409, "ALREADY_PROCESSING", "此案件已經在處理中")
+        cur = conn.execute(
+            "UPDATE report SET processing_started_at = ?, processing_by = ? "
+            "WHERE report_id = ? AND status = 'pending' AND processing_started_at IS NULL",
+            (clock.iso(now), staff["user_id"], report_id))
+        if cur.rowcount != 1:
+            raise ApiError(409, "ALREADY_PROCESSING", "此案件已經在處理中")
+        s = get_session(conn, r["session_id"])
+        log_action(conn, "admin_start_processing", user_id=s["user_id"], actor_id=staff["user_id"],
+                   session_id=s["session_id"], seat_id=s["seat_id"],
+                   detail=f"開始處理檢舉 #{report_id}，前往現場確認", at=now)
+    return {"report_id": report_id, "case_status": "processing", "processing_started_at": clock.iso(now)}
+
+
+def staff_release(conn, staff, report_id) -> dict:
+    """管理員確認已檢查並收走物品後釋出座位。與館員後台「確認檢舉」使用同一套交易邏輯。"""
+    now = clock.now()
+    with transaction(conn):
+        sweep(conn, now)
+        r = conn.execute("SELECT * FROM report WHERE report_id = ?", (report_id,)).fetchone()
+        if not r:
+            raise ApiError(404, "REPORT_NOT_FOUND", "找不到此檢舉案件")
+        s = get_session(conn, r["session_id"])
+        _confirm_and_release(conn, staff, r, s, None, now)
+    return {"report_id": report_id, "case_status": "released", "released_at": clock.iso(now),
+            "seat_id": s["seat_id"], "seat_status": "available"}

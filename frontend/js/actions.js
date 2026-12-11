@@ -70,10 +70,13 @@ export async function reportSeat(sessionId, label) {
     title: '檢舉超時暫離',
     message: `確定要檢舉 ${label} 嗎？送出後會通知館內工作人員到場，收走物品並確認後才會釋出座位。請確認座位上確實無人使用。`,
     confirmLabel: '送出檢舉', danger: true,
+    extraHtml: `<label class="field">補充說明（選填，例如桌上留有哪些物品）
+      <textarea name="note" rows="2" maxlength="200" placeholder="例如：桌上有筆電和水壺，座位上沒有人"></textarea></label>`,
   });
   if (!ok) return;
   try {
-    await post('/reports', { session_id: sessionId });
+    const note = (ok.note || '').trim();
+    await post('/reports', { session_id: sessionId, ...(note ? { note } : {}) });
     toast('檢舉成功，已通知館員到場處理；館員確認後座位就會釋出', 'success', 5000);
   } catch (e) { errorToast(e); }
   refresh();

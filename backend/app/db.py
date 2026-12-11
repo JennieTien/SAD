@@ -59,6 +59,21 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for name in old_triggers:
             conn.execute(f"DROP TRIGGER {name}")
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    seat_cols = {r[1] for r in conn.execute("PRAGMA table_info(seat)").fetchall()}
+    if "floor" not in seat_cols:
+        conn.execute("ALTER TABLE seat ADD COLUMN floor TEXT")
+    token_cols = {r[1] for r in conn.execute("PRAGMA table_info(auth_token)").fetchall()}
+    if "scope" not in token_cols:
+        # 既有權杖都是學生端／館員後台的權杖
+        conn.execute("ALTER TABLE auth_token ADD COLUMN scope TEXT NOT NULL DEFAULT 'user'")
+    report_cols = {r[1] for r in conn.execute("PRAGMA table_info(report)").fetchall()}
+    for col, ddl in (("reporter_note", "TEXT"), ("processing_started_at", "TEXT"),
+                     ("processing_by", "INTEGER REFERENCES users(user_id)"), ("released_at", "TEXT")):
+        if col not in report_cols:
+            conn.execute(f"ALTER TABLE report ADD COLUMN {col} {ddl}")
+    if "released_at" not in report_cols:
+        # 舊資料：已確認釋出的檢舉以覆核時間作為釋出時間
+        conn.execute("UPDATE report SET released_at = reviewed_at WHERE status = 'upheld' AND released_at IS NULL")
     # 已移除「待回座」狀態：舊資料庫中的待回座座位改回暫離中（檢舉保留，等待館員處理）
     conn.execute("UPDATE seat_session SET status = 'away' WHERE status = 'flagged'")
     conn.execute("UPDATE report SET status = 'pending' WHERE status = 'escalated'")

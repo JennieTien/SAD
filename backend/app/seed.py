@@ -225,10 +225,12 @@ def _populate_history(conn, rng, now, lib_seats, seed_users, admin_id) -> int:
                 if reported_release:
                     _log(conn, "away_overdue", uid, sid, seat_id, away_since + timedelta(minutes=config.AWAY_LIMIT_MINUTES))
                     r = rng.choice([u for u in seed_users if u != uid])
+                    started_handling = reported_at + (end - reported_at) / 2   # 不使用亂數，避免改變其他示範資料
                     conn.execute(
                         "INSERT INTO report(session_id, reporter_id, created_at, status, reviewed_by, reviewed_at, "
-                        "review_action) VALUES (?, ?, ?, 'upheld', ?, ?, 'confirm')",
-                        (sid, r, _iso(reported_at), admin_id, _iso(end)))
+                        "review_action, processing_started_at, processing_by, released_at) "
+                        "VALUES (?, ?, ?, 'upheld', ?, ?, 'confirm', ?, ?, ?)",
+                        (sid, r, _iso(reported_at), admin_id, _iso(end), _iso(started_handling), admin_id, _iso(end)))
                     conn.execute(
                         "INSERT INTO violation(session_id, user_id, created_at, reason) VALUES (?, ?, ?, ?)",
                         (sid, uid, _iso(end),

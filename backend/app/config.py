@@ -47,6 +47,15 @@ COOKIE_NAME = "nccu_seat_token"
 TOKEN_TTL_HOURS = 12
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "0") == "1"   # 部署於 HTTPS 時設為 1
 
+# ---- 圖書館管理員端（/staff/）：共用帳號 ----
+# 帳密只從環境變數（或 backend/.env）讀取，不寫在程式碼裡；兩者任一未設定時，管理員端無法登入。
+STAFF_USERNAME = os.environ.get("STAFF_USERNAME", "")
+STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "")
+STAFF_COOKIE_NAME = "nccu_staff_token"     # 與學生端 cookie 分開，兩邊可在同一個瀏覽器同時登入
+STAFF_TOKEN_TTL_HOURS = 12
+STAFF_LOGIN_MAX_FAILURES = 5               # 同一 IP 在 STAFF_LOGIN_LOCK_MINUTES 內最多輸入錯誤次數
+STAFF_LOGIN_LOCK_MINUTES = 10
+
 # ---- 政大信箱驗證碼登入 ----
 EMAIL_DOMAIN = "g.nccu.edu.tw"
 EMAIL_CODE_TTL_MINUTES = 10          # 驗證碼有效時間

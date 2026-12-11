@@ -575,3 +575,55 @@ textarea { width: 100%; resize: vertical; }
 .chat-form { display: flex; gap: 8px; align-items: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); }
 .chat-form textarea { flex: 1; min-height: 42px; max-height: 140px; resize: none; }
 .chat-readonly { padding: 12px 16px; border-top: 1px solid var(--border); margin: 0; }
+
+/* ---------------------------------------------------------------- 圖書館管理員端（/staff/） */
+.banner-good { background: var(--tone-good-bg); color: var(--tone-good); border-color: color-mix(in srgb, var(--tone-good) 25%, transparent); }
+.banner-good strong, .banner-info strong { display: block; width: 100%; }
+.staff-brand { display: inline-flex; align-items: center; gap: 8px; }
+.staff-tag { background: var(--accent); color: #2b2100; font-size: .75rem; padding: 2px 8px; border-radius: 999px; }
+.staff-who { display: none; }
+@media (min-width: 640px) { .staff-who { display: inline; } }
+.staff-container { max-width: 1040px; }
+.staff-login { max-width: 420px; margin: 24px auto 0; }
+.staff-login h1 { font-size: 1.5rem; }
+.staff-login-foot { margin: 14px 0 0; }
+.staff-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.staff-stat { font: inherit; text-align: left; cursor: pointer; color: var(--text); }
+.staff-stat:hover { border-color: var(--border-strong); }
+.staff-stat.has-pending { border: 2px solid var(--tone-critical); background: var(--tone-critical-bg); }
+.staff-stat.has-pending .stat-value { color: var(--tone-critical); }
+.staff-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.staff-dot.tone-critical { background: var(--st-occupied); } .staff-dot.tone-warn { background: var(--st-away); }
+.staff-dot.tone-good { background: var(--st-available); }
+.has-pending .staff-dot { animation: staff-pulse 1.6s ease-in-out infinite; }
+@keyframes staff-pulse { 50% { opacity: .35; } }
+.staff-filters { margin-bottom: 14px; }
+.pill-lg { font-size: .95rem; padding: 4px 14px; }
+.case-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: 1fr; }
+@media (min-width: 760px) { .case-list { grid-template-columns: 1fr 1fr; } }
+.case-card { background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--text-3); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+.case-card.case-pending { border-left-color: var(--st-occupied); background: color-mix(in srgb, var(--tone-critical-bg) 45%, var(--surface)); }
+.case-card.case-processing { border-left-color: var(--st-away); }
+.case-card.case-released { border-left-color: var(--st-available); }
+.case-card.case-ended { opacity: .8; }
+.case-link { display: block; padding: 14px 16px; color: inherit; text-decoration: none; }
+.case-link:hover .case-seat strong { text-decoration: underline; }
+.case-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.case-seat { font-size: 1.1rem; font-weight: 600; margin: 8px 0 2px; }
+.case-place { margin: 0 0 8px; }
+.case-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+.case-meta dt { font-size: .75rem; color: var(--text-2); }
+.case-meta dd { margin: 0; font-weight: 600; font-size: .92rem; }
+.case-note { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 10px 0 0; font-size: .9rem; overflow-wrap: anywhere; }
+.back-link { display: inline-block; margin: 4px 0 6px; }
+.staff-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.staff-actions .btn { width: 100%; white-space: normal; }
+.staff-release { min-height: 60px; font-size: 1.1rem; box-shadow: 0 4px 14px color-mix(in srgb, var(--st-occupied) 35%, transparent); }
+@media (max-width: 639px) {
+  /* 手機：操作按鈕固定在畫面底部，現場單手即可操作 */
+  .staff-app .staff-container { padding-bottom: 170px; }
+  .staff-actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -6px 18px rgba(16, 24, 40, .08); }
+}
+@media (min-width: 640px) { .staff-actions { flex-direction: row-reverse; } .staff-actions .btn { width: auto; flex: 1 1 0; } .staff-release { flex: 2 1 0 !important; } }
+.staff-entry { margin: 16px 0 0; text-align: center; }

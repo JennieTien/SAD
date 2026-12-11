@@ -68,6 +68,7 @@ export async function mount(el, { reloadMe, navigate }) {
                 </button>`).join('')}
             </div>
           </div>` : ''}
+        <p class="small muted staff-entry">圖書館管理員請由 <a href="/staff/">管理員端</a> 登入處理檢舉案件。</p>
       </div>
     </section>`;
 

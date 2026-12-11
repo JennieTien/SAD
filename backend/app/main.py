@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db, group_services, seed, services
 from .errors import ApiError
-from .routers import admin, auth, dev, events, groups, libraries, me, reports, sessions
+from .routers import admin, auth, dev, events, groups, libraries, me, reports, sessions, staff
 
 logger = logging.getLogger("seats")
 
@@ -103,7 +103,7 @@ async def no_cache_static(request: Request, call_next):
 
 
 for r in (auth.router, libraries.router, sessions.router, reports.router, me.router, admin.router,
-          events.router, dev.router, groups.router):
+          events.router, dev.router, groups.router, staff.router):
     app.include_router(r)
 
 

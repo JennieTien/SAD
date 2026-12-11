@@ -59,11 +59,13 @@ export const ACTION_LABELS = {
   reported: '被檢舉，等待館員處理', flagged: '被檢舉達門檻（舊制）', report_filed: '提出檢舉',
   admin_revoke_report: '館員撤銷檢舉', admin_confirm_report: '館員確認檢舉',
   admin_demo_fast_forward: '示範工具：時間快轉',
+  admin_start_processing: '管理員開始處理檢舉', admin_staff_login: '管理員端登入',
 };
 export const ACTION_TONE = {
   sit: 'good', return: 'good', away: 'warn', away_overdue: 'warn', reported: 'serious', flagged: 'serious', leave: 'neutral',
   switch: 'neutral', auto_release: 'critical', admin_release: 'serious', report_filed: 'info',
   admin_revoke_report: 'info', admin_confirm_report: 'info', admin_demo_fast_forward: 'neutral',
+  admin_start_processing: 'info', admin_staff_login: 'neutral',
 };
 
 export const REPORT_STATUS = {

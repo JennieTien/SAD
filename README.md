@@ -72,6 +72,20 @@ SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USER=寄件帳號@g.nccu.edu.tw SMTP
 
 > 同一個瀏覽器同時只能登入一個帳號。要同時操作多個帳號，請使用不同瀏覽器或無痕視窗。
 
+### 圖書館管理員端（超時離席檢舉處理）
+
+獨立頁面 **`/staff/`**（例如 http://127.0.0.1:8000/staff/），登入頁下方也有連結。只提供「檢舉案件列表 → 案件詳細 → 開始處理 → 已檢查並收走物品，釋出座位」，沒有駁回／不予釋出。
+
+- **共用帳號**：所有管理員使用同一組帳密，不需註冊。帳密只從環境變數讀取，在 `backend/.env` 加上：
+  ```
+  STAFF_USERNAME=library-staff
+  STAFF_PASSWORD=請自行設定一組強密碼
+  ```
+  兩者任一未設定時，管理員端無法登入（回傳 `503 STAFF_LOGIN_NOT_CONFIGURED`）。同一 IP 連續輸入錯誤 5 次會鎖定 10 分鐘。
+- **與學生端分開**：管理員端使用獨立的 cookie 與 `scope = staff` 權杖，只能呼叫 `/api/staff/*`；學生或館員後台的權杖也不能呼叫管理員端 API。可以在同一個瀏覽器同時登入學生端與管理員端。
+- **案件狀態**：待處理（同學已檢舉）→ 處理中（按下「開始處理」，記錄開始時間）→ 已釋出（確認後記錄釋出時間）。管理員處理前使用者已回座或離座的案件顯示為「已結束」，不需處理也無法釋出。所有案件紀錄保留、不刪除。
+- **釋出座位**：二次確認後，在同一個資料庫交易內把檢舉改為已釋出、結束原使用者的座位紀錄（座位變回空位，原使用者之後的回座／離座會被拒絕）、記違規一次並通知雙方；學生端即時更新。與館員後台「確認檢舉」使用同一套邏輯。
+
 ---
 
 ## 執行測試
@@ -81,7 +95,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**131 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12 與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**146 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ---
 
@@ -195,6 +209,11 @@ docs/
 | GET | `/api/groups/:id` | 揪團詳情（成員名單只給成員與館員） |
 | POST | `/api/groups/:id/join` · `/leave` · `/cancel` | 加入／退出（成團前）／取消（發起人） |
 | GET/POST | `/api/groups/:id/messages` | 群組聊天室（僅成員；`after_id` 增量讀取） |
+| POST | `/api/staff/login` · `/logout` | 管理員端：共用帳密登入 `{username, password}`／登出 |
+| GET | `/api/staff/reports` | 管理員端：檢舉案件列表（新到舊）；`status=pending\|processing\|released\|ended`、`library_id` |
+| GET | `/api/staff/reports/:id` | 管理員端：案件詳細（座位、原使用狀態、處理時間、座位紀錄） |
+| POST | `/api/staff/reports/:id/start` | 管理員端：開始處理（待處理 → 處理中） |
+| POST | `/api/staff/reports/:id/release` | 管理員端：`{confirm: true}` 釋出座位（→ 已釋出；不可重複） |
 | GET | `/api/discussion/bookings` | 館員：成團後的場地預約申請 |
 | POST | `/api/discussion/bookings/:id/review` | 館員：`{action: "confirm" \| "reject", external_ref, note}` |
 
@@ -220,6 +239,7 @@ docs/
 | `SMTP_FROM` | 同 `SMTP_USER` | 寄件人 |
 | `SMTP_SSL` | `0` | `1` = SMTPS（port 465）；`0` = STARTTLS |
 | `APP_SECRET` | 啟動時隨機 | 驗證碼雜湊密鑰，**正式環境請設定固定值** |
+| `STAFF_USERNAME` / `STAFF_PASSWORD` | （空） | 圖書館管理員端共用帳密；未設定時管理員端無法登入 |
 
 ---
 
