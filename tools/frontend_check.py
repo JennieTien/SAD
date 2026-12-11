@@ -256,10 +256,10 @@ with sync_playwright() as p:
           }
           return worst;
         }""", sec))
-        c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+        c = p3.evaluate("['available','occupied','away','reportable'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
         total_counts = [x + y for x, y in zip(total_counts, c)]
     check("座位標記對準分區圖上的椅子", worst <= 1.5, f"最大偏差 {worst:.2f}px")
-    check("四區狀態數合計與統計一致", total_counts == [commerce["available"], commerce["occupied"], commerce["away"], commerce["flagged"]], str(total_counts))
+    check("四區狀態數合計與統計一致", total_counts == [commerce["available"], commerce["occupied"], commerce["away"] - commerce["away_overdue"], commerce["away_overdue"]], str(total_counts))
     p3.screenshot(path=str(OUT / "d-plan.png"), full_page=True)
     axe(p3, "分區平面圖（桌機）")
 
@@ -391,11 +391,11 @@ with sync_playwright() as p:
         same_floor = [x["id"] for x in zsecs if x["floor"] == sec["floor"]]
         if n != len(sec["seats"]) or tabs != same_floor:
             check(f"中正 {sec['id']} 區標記數與區域分頁", False, f"{n}/{len(sec['seats'])} {tabs}")
-        c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+        c = p3.evaluate("['available','occupied','away','reportable'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
         zcounts = [x + y for x, y in zip(zcounts, c)]
         zzooms.add(p3.inner_text("#zoomLabel"))
     check(f"中正 {len(zsecs)} 區狀態數合計與統計一致",
-          zcounts == [zz["available"], zz["occupied"], zz["away"], zz["flagged"]], str(zcounts))
+          zcounts == [zz["available"], zz["occupied"], zz["away"] - zz["away_overdue"], zz["away_overdue"]], str(zcounts))
     check("中正所有區預設縮放相同且 ≥ 95%（顯示編號）",
           len(zzooms) == 1 and int(next(iter(zzooms)).rstrip("%")) >= 95, str(zzooms))
     p3.goto(BASE + f"/#/libraries/{zz['library_id']}?section=3F-B")
@@ -479,12 +479,12 @@ with sync_playwright() as p:
             tabs = p3.evaluate("[...document.querySelectorAll('.section-tab')].map(t => t.dataset.section)")
             if n != len(sec["seats"]) or tabs != [x["id"] for x in ssecs if x["floor"] == sec["floor"]]:
                 bad.append(f"{sec['id']} {n}/{len(sec['seats'])} {tabs}")
-            c = p3.evaluate("['available','occupied','away','flagged'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
+            c = p3.evaluate("['available','occupied','away','reportable'].map(s => document.querySelectorAll('.plan .pseat.st-' + s).length)")
             scounts = [x + y for x, y in zip(scounts, c)]
             szooms.add(p3.inner_text("#zoomLabel"))
         check(f"{short} {len(ssecs)} 區標記數與區域分頁正確", not bad, "; ".join(bad))
         check(f"{short} {len(ssecs)} 區狀態數合計與統計一致",
-              scounts == [so["available"], so["occupied"], so["away"], so["flagged"]], str(scounts))
+              scounts == [so["available"], so["occupied"], so["away"] - so["away_overdue"], so["away_overdue"]], str(scounts))
         check(f"{short}所有區預設縮放相同且 ≥ 95%（顯示編號）",
               len(szooms) == 1 and int(next(iter(szooms)).rstrip("%")) >= 95, str(szooms))
         p3.goto(BASE + f"/#/libraries/{so['library_id']}?section={shot_sec}")

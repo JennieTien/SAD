@@ -102,7 +102,8 @@ def test_rooms_are_labelled_as_mock_data(client, who, lib):
     libs = {r["library_name"] for r in data["rooms"]}
     assert libs == {"中正圖書館", "達賢圖書館", "商學院圖書館", "綜院圖書館"}
     r = data["rooms"][0]
-    for key in ("room_no", "room_name", "capacity", "date", "free_ranges", "booking_status", "open_for_group"):
+    for key in ("room_no", "room_name", "capacity", "min_people", "date", "free_ranges", "booking_status",
+                "open_for_group"):
         assert key in r
 
     meta = client.get("/api/discussion/meta", headers=who("A")).json()
@@ -157,14 +158,14 @@ def test_T1b_create_validation(client, who, make_group, room):
     assert make_group(start_time="14:15").json()["error"]["code"] == "INVALID_TIME"
     assert make_group(end_time="19:00").json()["error"]["code"] == "INVALID_DURATION"   # 超過 4 小時
     assert make_group(activity_date=day(-1)).json()["error"]["code"] == "DATE_IN_PAST"
-    assert make_group(room_id=room("DX-D01")).json()["error"]["code"] == "ROOM_TOO_SMALL"   # 4 人房 < 6
-    assert make_group(room_id=room("ZZ-D01")).json()["error"]["code"] == "ROOM_LIBRARY_MISMATCH"
+    assert make_group(room_id=room("DX-501")).json()["error"]["code"] == "ROOM_TOO_SMALL"   # 1–4 人房 < 6
+    assert make_group(room_id=room("ZZ-B")).json()["error"]["code"] == "ROOM_LIBRARY_MISMATCH"
     assert make_group(group_name="   ").json()["error"]["code"] == "INVALID_NAME"
     res = make_group(by="admin")
     assert res.status_code == 403 and res.json()["error"]["code"] == "STUDENT_ONLY"
     # 指定場地
-    g = make_group(room_id=room("DX-D04")).json()
-    assert g["room"]["room_no"] == "DX-D04"
+    g = make_group(room_id=room("DX-404")).json()
+    assert g["room"]["room_no"] == "DX-404" and g["room"]["min_people"] == 3
 
 
 # ---------------------------------------------------------------- T2 / T3 加入
@@ -204,7 +205,8 @@ def test_T4_reaching_min_forms_group_and_chat(client, who, conn, make_group):
     res = join(client, who("C"), gid)
     g = res.json()
     assert g["formed_now"] is True
-    assert g["status"] == "formed" and g["status_label"] == "已成團・仍可加入"
+    assert g["status"] == "formed" and g["status_label"] == "已成團"
+    assert g["recruitment_open"] is False                          # 成團即停止招募
     assert g["has_chat"] and chats(conn, gid) == 1
     assert [m["name"] for m in g["members"]] == ["測試學生 A", "測試學生 B", "測試學生 C"]
     # 成團 ≠ 預約成功
@@ -216,10 +218,10 @@ def test_T4_reaching_min_forms_group_and_chat(client, who, conn, make_group):
         assert n and "成團不代表討論室已預約成功" in n[0]["body"]
     # 群組名稱沿用揪團名稱
     assert client.get(f"/api/groups/{gid}", headers=who("C")).json()["group_name"] == "115-2 統計學期末考讀書團"
-    # 第 4 人加入已成團的揪團：仍是同一個聊天室
-    assert join(client, who("D"), gid).status_code == 200
+    # 成團後停止招募：第 4 人不能加入，也看不到聊天室
+    assert join(client, who("D"), gid).json()["error"]["code"] == "GROUP_FORMED"
     assert chats(conn, gid) == 1
-    assert client.get(f"/api/groups/{gid}/messages", headers=who("D")).status_code == 200
+    assert client.get(f"/api/groups/{gid}/messages", headers=who("D")).status_code == 403
 
 
 def test_T4b_database_guards_formation(client, who, conn, make_group):
@@ -259,37 +261,50 @@ def test_T5_not_enough_members_no_group(client, who, conn, make_group):
     assert group_sweep_once()["failed"] == 0      # 不會重複處理
 
 
-# ---------------------------------------------------------------- T6 人數上限
+# ---------------------------------------------------------------- T6 成團即停止招募／人數上限
 
-def test_T6_full_group_rejects_more(client, who, conn, make_group):
-    gid = make_group(min_members=2, max_members=3).json()["group_id"]
+def test_T6_formed_group_stops_recruiting(client, who, conn, make_group):
+    gid = make_group(min_members=2, max_members=4).json()["group_id"]     # 系統推薦 1–4 人的 501／701
     assert join(client, who("B"), gid).json()["status"] == "formed"
-    g = join(client, who("C"), gid).json()
-    assert g["member_count"] == 3 and g["is_full"] and g["recruitment_open"] is False
-    assert g["status_label"] == "已成團・已額滿"
-    assert notes(client, who("A"), "group_full")
-    res = join(client, who("D"), gid)
-    assert res.status_code == 409 and res.json()["error"]["code"] == "GROUP_FULL"
-    d_view = client.get(f"/api/groups/{gid}", headers=who("D")).json()
-    assert d_view["me"]["can_join"] is False and d_view["me"]["join_block_reason"] == "人數已達上限"
-    # 資料庫層：超過上限的 INSERT 被觸發器擋下
+    # 仍有名額（2 / 4），但已成團 → 不能再加入
+    res = join(client, who("C"), gid)
+    assert res.status_code == 409 and res.json()["error"]["code"] == "GROUP_FORMED"
+    c_view = client.get(f"/api/groups/{gid}", headers=who("C")).json()
+    assert c_view["me"]["can_join"] is False and c_view["me"]["join_block_reason"] == "此揪團已成團，已停止招募"
+    assert c_view["recruitment_open"] is False and c_view["member_count"] == 2
+    # 從揪團大廳消失，但成員在「我的揪團」查得到
+    assert gid not in [x["group_id"] for x in client.get("/api/groups", headers=who("C")).json()["items"]]
+    for name in ("A", "B"):
+        assert gid in [x["group_id"] for x in client.get("/api/groups/mine", headers=who(name)).json()["items"]]
+    # 資料庫層：已成團的揪團不能新增成員
+    with pytest.raises(sqlite3.IntegrityError, match="GROUP_CLOSED"):
+        conn.execute("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, ?)",
+                     (gid, uid_of(conn, "113000003"), clock.iso(clock.now())))
+
+
+def test_T6b_member_limit_trigger(client, who, conn, make_group):
+    """資料庫層最後防線：即使繞過後端直接寫入，也不能超過最高人數。"""
+    gid = make_group(min_members=3, max_members=3).json()["group_id"]
+    now = clock.iso(clock.now())
+    for no in ("113000002", "113000003"):     # 直接寫入（不經後端，所以狀態仍為招募中）
+        conn.execute("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, ?)",
+                     (gid, uid_of(conn, no), now))
     with pytest.raises(sqlite3.IntegrityError, match="GROUP_FULL"):
         conn.execute("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, ?)",
-                     (gid, uid_of(conn, "110900050"), clock.iso(clock.now())))
-    assert client.get(f"/api/groups/{gid}", headers=who("A")).json()["member_count"] == 3
+                     (gid, uid_of(conn, "110900050"), now))
 
 
 # ---------------------------------------------------------------- T7 招募截止
 
 def test_T7_cannot_join_after_deadline(client, who, make_group):
-    formed = make_group(min_members=2, max_members=5).json()["group_id"]
+    formed = make_group(min_members=2, max_members=4).json()["group_id"]
     join(client, who("B"), formed)
     recruiting = make_group(by="C", start_time="18:00", end_time="20:00").json()["group_id"]
 
     advance_to(day(9), "23:00")
     res = join(client, who("D"), formed)
-    assert res.status_code == 409 and res.json()["error"]["code"] == "RECRUITMENT_CLOSED"
-    assert client.get(f"/api/groups/{formed}", headers=who("D")).json()["status_label"] == "已成團・招募截止"
+    assert res.status_code == 409 and res.json()["error"]["code"] == "GROUP_FORMED"
+    assert client.get(f"/api/groups/{formed}", headers=who("D")).json()["status_label"] == "已成團"
     # 招募中但已截止：加入前先執行排程判定為未成團（不需要等背景排程）
     res = join(client, who("D"), recruiting)
     assert res.status_code == 409 and res.json()["error"]["code"] == "GROUP_FAILED"
@@ -299,7 +314,7 @@ def test_T7_cannot_join_after_deadline(client, who, make_group):
 
 @pytest.fixture
 def formed_group(client, who, make_group):
-    gid = make_group(min_members=2).json()["group_id"]
+    gid = make_group(min_members=2, max_members=4).json()["group_id"]
     assert join(client, who("B"), gid).json()["status"] == "formed"
     return gid
 
@@ -339,6 +354,22 @@ def test_T9_chat_persists_after_reload_and_relogin(client, who, conn, formed_gro
         other.close()
 
 
+# ---------------------------------------------------------------- 揪團大廳只顯示招募中
+
+def test_lobby_only_shows_recruiting(client, who, make_group):
+    lobby_ids = lambda: [x["group_id"] for x in client.get("/api/groups", headers=who("D")).json()["items"]]
+    recruiting = make_group().json()["group_id"]
+    formed = make_group(by="C", min_members=2, max_members=4, start_time="09:00", end_time="11:00").json()["group_id"]
+    assert recruiting in lobby_ids() and formed in lobby_ids()
+    join(client, who("B"), formed)                       # 達最低人數 → 已成團，從大廳消失
+    assert formed not in lobby_ids() and recruiting in lobby_ids()
+    items = client.get("/api/groups", headers=who("D")).json()["items"]
+    assert all(x["status"] == "recruiting" and x["recruitment_open"] for x in items)
+    assert client.get(f"/api/groups/{formed}", headers=who("D")).status_code == 200   # 仍可用連結查看
+    advance_to(day(9), "23:00")                          # 招募截止 → 也從大廳消失
+    assert lobby_ids() == []
+
+
 # ---------------------------------------------------------------- T10 歷史紀錄
 
 def test_T10_history_kept_after_activity_ends(client, who, formed_group):
@@ -352,8 +383,7 @@ def test_T10_history_kept_after_activity_ends(client, who, formed_group):
     mine = client.get("/api/groups/mine", headers=who("B")).json()["items"]
     assert any(x["group_id"] == gid and x["phase"] == "ended" for x in mine)
     open_ids = [x["group_id"] for x in client.get("/api/groups", headers=who("C")).json()["items"]]
-    all_ids = [x["group_id"] for x in client.get("/api/groups?scope=all", headers=who("C")).json()["items"]]
-    assert gid not in open_ids and gid in all_ids
+    assert gid not in open_ids
     # seed 中已結束的活動（A 發起、B/C 參加）也可以查看聊天紀錄
     past = next(x for x in client.get("/api/groups/mine", headers=who("C")).json()["items"]
                 if x["group_name"] == "微積分期中考衝刺")
@@ -364,7 +394,7 @@ def test_T10_history_kept_after_activity_ends(client, who, formed_group):
 # ---------------------------------------------------------------- T11 預約衝突
 
 def test_T11_room_double_booking_blocked(client, who, conn, make_group, room):
-    dx4 = room("DX-D04")
+    dx4 = room("DX-404")
     g = make_group(room_id=dx4).json()
     res = make_group(by="C", room_id=dx4, start_time="16:00", end_time="18:00")
     assert res.status_code == 409 and res.json()["error"]["code"] == "ROOM_TIME_CONFLICT"
@@ -389,14 +419,14 @@ def test_T11_room_double_booking_blocked(client, who, conn, make_group, room):
         conn.execute(
             "INSERT INTO group_invitation(organizer_id, group_name, library_id, room_id, activity_date, start_time, "
             "end_time, starts_at, ends_at, min_members, max_members, recruitment_deadline, created_at) "
-            "SELECT ?, 'x', library_id, room_id, ?, '11:00', '12:00', ?, ?, 2, 3, ?, ? FROM discussion_room "
+            "SELECT ?, 'x', library_id, room_id, ?, '11:00', '12:00', ?, ?, 3, 4, ?, ? FROM discussion_room "
             "WHERE room_id = ?", (a, day(11), now, now, now, now, dx4))
     assert g["group_id"]
 
 
 def test_T11b_formation_rechecks_room(client, who, conn, make_group):
     """招募期間學校系統的場地被別人預約了：成團時確認失敗，不假裝預約成功。"""
-    g = make_group(min_members=2).json()
+    g = make_group(min_members=2, max_members=4).json()
     now = clock.iso(clock.now())
     # 模擬外部系統直接寫入（繞過揪團檢查），與招募中的揪團時段重疊
     conn.execute("INSERT INTO room_booking(room_id, organizer_id, booking_date, start_time, end_time, booking_status, "
@@ -468,7 +498,7 @@ def test_cancel_keeps_history_and_releases_room(client, who, conn, formed_group,
     assert res.json()["error"]["code"] == "CHAT_READ_ONLY"
     assert join(client, who("D"), gid).json()["error"]["code"] == "GROUP_CANCELLED"
     # 場地釋出：同一討論室同一時段可以再發起
-    assert make_group(by="C", room_id=g["room"]["room_id"]).status_code == 201
+    assert make_group(by="C", room_id=g["room"]["room_id"], max_members=4).status_code == 201
 
 
 def test_admin_confirms_or_rejects_booking(client, who, conn, formed_group, make_group):
@@ -484,7 +514,7 @@ def test_admin_confirms_or_rejects_booking(client, who, conn, formed_group, make
                         headers=who("admin"))
     assert again.json()["error"]["code"] == "BOOKING_NOT_PENDING"
 
-    g2 = make_group(by="C", min_members=2, start_time="18:00", end_time="20:00").json()["group_id"]
+    g2 = make_group(by="C", min_members=2, max_members=4, start_time="18:00", end_time="20:00").json()["group_id"]
     join(client, who("D"), g2)
     b2 = next(x for x in client.get("/api/discussion/bookings", headers=who("admin")).json()["items"]
               if x["group_id"] == g2)
@@ -496,7 +526,7 @@ def test_admin_confirms_or_rejects_booking(client, who, conn, formed_group, make
 
 
 def test_reminders_sent_once(client, who, make_group):
-    g = make_group(min_members=2).json()["group_id"]          # 截止：第 9 天 22:00；活動：第 10 天 14:00
+    g = make_group(min_members=2, max_members=4).json()["group_id"]          # 截止：第 9 天 22:00；活動：第 10 天 14:00
     pending = make_group(by="C", start_time="18:00", end_time="20:00").json()["group_id"]
     join(client, who("B"), g)
     d9, d10 = day(9), day(10)
@@ -521,7 +551,50 @@ def test_schedule_conflict_for_same_user(client, who, make_group, lib):
 def test_recommend_room(client, who, lib):
     res = client.get(f"/api/discussion/recommend?library_id={lib('zhongzheng')}&date={day()}"
                      f"&start=14:00&end=16:00&max_members=7", headers=who("A")).json()
-    assert res["room"]["capacity"] >= 7 and res["room"]["room_no"] == "ZZ-D03"   # 容量足夠中最小的
+    assert res["room"]["capacity"] >= 7 and res["room"]["room_no"] == "ZZ-A"   # 容量足夠中最小的（5–10 人）
+    # 最低成團 3 人：集思小間 A 最低需 5 人，B～D 只容納 6 人 → 沒有符合規定的討論室
+    res = client.get(f"/api/discussion/recommend?library_id={lib('zhongzheng')}&date={day()}"
+                     f"&start=14:00&end=16:00&max_members=7&min_members=3", headers=who("A")).json()
+    assert res["room"] is None and "人數規定" in res["message"]
+
+
+# ---------------------------------------------------------------- 學校規定的最低報到人數
+
+def test_room_min_people_follows_library_rules(client, who, conn):
+    """各討論室的人數範圍依「討論空間借用要點」（111.10.21 修訂）第二點。"""
+    rows = {r["room_no"]: (r["min_people"], r["capacity"])
+            for r in client.get(f"/api/discussion/rooms?date={day()}", headers=who("A")).json()["rooms"]}
+    assert rows["ZZ-A"] == (5, 10) and rows["ZZ-B"] == (3, 6)
+    assert rows["CM-1"] == (3, 8) and rows["CM-2"] == (3, 12) and rows["SS-1"] == (3, 12)
+    assert rows["DX-501"] == (1, 4) and rows["DX-404"] == (3, 9)
+    assert rows["DX-510"] == (5, 15) and rows["DX-814"] == (5, 24)
+    assert len(rows) == 28          # 中正 4、商圖 2、綜圖 1、達賢 21
+
+
+def test_min_members_cannot_be_below_room_minimum(client, who, conn, make_group, room, lib):
+    # 指定討論室：最低成團人數低於該室最低報到人數 → 422
+    res = make_group(room_id=room("DX-814"), min_members=3, max_members=10)
+    assert res.status_code == 422 and res.json()["error"]["code"] == "ROOM_MIN_PEOPLE"
+    assert "5" in res.json()["error"]["message"]
+    res = make_group(room_id=room("DX-404"), min_members=2, max_members=6)
+    assert res.json()["error"]["code"] == "ROOM_MIN_PEOPLE"
+    # 等於最低報到人數即可
+    g = make_group(room_id=room("DX-814"), min_members=5, max_members=10).json()
+    assert g["room"]["room_no"] == "DX-814" and g["min_members"] == 5
+    # 系統推薦：只會挑最低報到人數 <= 最低成團人數的討論室
+    g = make_group(by="C", min_members=2, max_members=4, start_time="09:00", end_time="11:00").json()
+    assert g["room"]["min_people"] <= 2 and g["room"]["room_no"] in ("DX-501", "DX-701")
+    res = make_group(by="D", library_id=lib("zhongzheng"), min_members=2, max_members=4)
+    assert res.status_code == 409 and res.json()["error"]["code"] == "NO_ROOM_AVAILABLE"
+    # 資料庫層：觸發器擋下低於最低報到人數的揪團
+    a = uid_of(conn, "113000001")
+    now = clock.iso(clock.now())
+    with pytest.raises(sqlite3.IntegrityError, match="ROOM_MIN_PEOPLE"):
+        conn.execute(
+            "INSERT INTO group_invitation(organizer_id, group_name, library_id, room_id, activity_date, start_time, "
+            "end_time, starts_at, ends_at, min_members, max_members, recruitment_deadline, created_at) "
+            "SELECT ?, 'x', library_id, room_id, ?, '08:00', '09:00', ?, ?, 4, 10, ?, ? FROM discussion_room "
+            "WHERE room_id = ?", (a, day(11), now, now, now, now, room("DX-814")))
 
 
 def test_seat_features_unaffected(client, who, free_seat):
@@ -533,13 +606,13 @@ def test_seat_features_unaffected(client, who, free_seat):
 
 
 def test_concurrent_join_last_spot(client, who, make_group):
-    """兩人同時搶最後一個名額：重複 5 次（每次不同時段），每次恰好一人成功、一人 GROUP_FULL。"""
+    """兩人同時搶最後一個名額（加入即成團）：重複 5 次，每次恰好一人成功，另一人因已成團被擋下。"""
     for i in range(5):
         start = 8 + i * 2
-        gid = make_group(min_members=2, max_members=3, activity_date=day(12),
+        gid = make_group(min_members=3, max_members=3, activity_date=day(12),
                          start_time=f"{start:02d}:00", end_time=f"{start + 1:02d}:00",
                          recruitment_deadline=f"{day(11)}T22:00:00+08:00").json()["group_id"]
-        assert join(client, who("C"), gid).json()["status"] == "formed"
+        assert join(client, who("C"), gid).json()["status"] == "recruiting"
         heads = [who("D"), who("E")]
         results = [None, None]
         barrier = threading.Barrier(2)
@@ -554,5 +627,5 @@ def test_concurrent_join_last_spot(client, who, make_group):
         for t in threads:
             t.join()
         assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
-        assert {r.json().get("error", {}).get("code") for r in results} == {None, "GROUP_FULL"}
+        assert {r.json().get("error", {}).get("code") for r in results} == {None, "GROUP_FORMED"}
         assert client.get(f"/api/groups/{gid}", headers=who("C")).json()["member_count"] == 3

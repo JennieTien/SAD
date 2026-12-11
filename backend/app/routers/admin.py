@@ -48,15 +48,13 @@ def release_seat(seat_id: int, body: ReleaseIn, admin=Depends(require_admin), co
 
 
 REPORT_SELECT = """
-    SELECT r.report_id, r.session_id, r.created_at, r.status, r.threshold_reached,
+    SELECT r.report_id, r.session_id, r.created_at, r.status,
            r.review_action, r.review_note, r.reviewed_at,
            rv.name AS reviewer_name,
            ss.user_id AS owner_id, ou.name AS owner_name, ou.student_no AS owner_student_no,
            r.reporter_id, ru.name AS reporter_name, ru.student_no AS reporter_student_no,
            s.seat_id, s.seat_no, l.library_id, l.name AS library_name,
-           ss.status AS session_status, ss.away_since, ss.deadline, ss.end_reason,
-           (SELECT COUNT(DISTINCT r2.reporter_id) FROM report r2
-             WHERE r2.session_id = r.session_id AND r2.status IN ('pending', 'escalated')) AS active_report_count
+           ss.status AS session_status, ss.away_since, ss.end_reason
     FROM report r
     JOIN seat_session ss ON ss.session_id = r.session_id
     JOIN users ou ON ou.user_id = ss.user_id
@@ -81,8 +79,7 @@ def admin_reports(status: str | None = None, library_id: int | None = None,
     sql = REPORT_SELECT + (" WHERE " + " AND ".join(where) if where else "") + \
         " ORDER BY r.created_at DESC, r.report_id DESC LIMIT ?"
     rows = conn.execute(sql, (*params, limit)).fetchall()
-    return {"server_time": clock.iso(clock.now()), "report_threshold": config.REPORT_THRESHOLD,
-            "items": [dict(r) for r in rows]}
+    return {"server_time": clock.iso(clock.now()), "items": [dict(r) for r in rows]}
 
 
 @router.get("/reports/{report_id}")
@@ -182,13 +179,11 @@ def statistics(days: int = Query(7, ge=1, le=60), admin=Depends(require_admin), 
             "today_sits": sum(daily[today].values()) if today in daily else 0,
             "away_overdue": scalar("SELECT COUNT(*) FROM activity_log WHERE action = 'away_overdue'"),
             "reports_total": scalar("SELECT COUNT(*) FROM report"),
-            # 成立檢舉：達到雙人門檻且未被撤銷
-            "reports_established": scalar(
-                "SELECT COUNT(*) FROM report WHERE threshold_reached = 1 AND status <> 'revoked'"),
+            # 成立檢舉：館員確認並釋出座位，且未被撤銷
+            "reports_established": scalar("SELECT COUNT(*) FROM report WHERE status = 'upheld'"),
             "reports_revoked": scalar("SELECT COUNT(*) FROM report WHERE status = 'revoked'"),
-            "reports_open": scalar("SELECT COUNT(*) FROM report WHERE status IN ('pending', 'escalated')"),
+            "reports_open": scalar("SELECT COUNT(*) FROM report WHERE status = 'pending'"),
             "violations_total": scalar("SELECT COUNT(*) FROM violation WHERE revoked_at IS NULL"),
             "violations_revoked": scalar("SELECT COUNT(*) FROM violation WHERE revoked_at IS NOT NULL"),
-            "auto_releases": scalar("SELECT COUNT(*) FROM seat_session WHERE end_reason = 'auto_release'"),
         },
     }

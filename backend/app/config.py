@@ -30,9 +30,8 @@ _load_dotenv(BACKEND_DIR / ".env")
 DB_PATH = os.environ.get("SEAT_DB_PATH", str(BACKEND_DIR / "data" / "seats.db"))
 
 # 核心商業規則參數
-AWAY_LIMIT_MINUTES = 30        # 暫離上限，超過後才可被檢舉
-RETURN_DEADLINE_MINUTES = 15   # 達雙人檢舉門檻後的回座期限
-REPORT_THRESHOLD = 2           # 需要幾位不同學生檢舉才進入待回座
+AWAY_LIMIT_MINUTES = 60        # 暫離上限（1 小時），超過後座位變為「可檢舉」
+# 檢舉流程：1 位同學檢舉即通知館員，館員收走物品並確認後才釋出座位（記違規一次）
 
 # 排程：每隔幾秒檢查逾時座位
 SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "5"))
@@ -47,6 +46,15 @@ AUTO_SEED = os.environ.get("AUTO_SEED", "1") == "1"
 COOKIE_NAME = "nccu_seat_token"
 TOKEN_TTL_HOURS = 12
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "0") == "1"   # 部署於 HTTPS 時設為 1
+
+# ---- 圖書館管理員端（/staff/）：共用帳號 ----
+# 帳密只從環境變數（或 backend/.env）讀取，不寫在程式碼裡；兩者任一未設定時，管理員端無法登入。
+STAFF_USERNAME = os.environ.get("STAFF_USERNAME", "")
+STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "")
+STAFF_COOKIE_NAME = "nccu_staff_token"     # 與學生端 cookie 分開，兩邊可在同一個瀏覽器同時登入
+STAFF_TOKEN_TTL_HOURS = 12
+STAFF_LOGIN_MAX_FAILURES = 5               # 同一 IP 在 STAFF_LOGIN_LOCK_MINUTES 內最多輸入錯誤次數
+STAFF_LOGIN_LOCK_MINUTES = 10
 
 # ---- 政大信箱驗證碼登入 ----
 EMAIL_DOMAIN = "g.nccu.edu.tw"
@@ -86,6 +94,6 @@ ROOM_SLOT_MINUTES = 30              # 時段單位：開始／結束時間必須
 ROOM_BOOKING_WINDOW_DAYS = 14       # 可預約今天起 14 天內
 GROUP_MIN_DURATION_MINUTES = 60
 GROUP_MAX_DURATION_MINUTES = 240
-GROUP_MAX_MEMBERS_LIMIT = 20
+GROUP_MAX_MEMBERS_LIMIT = 24          # 借用要點中最大的討論室（達賢 814）為 5–24 人
 GROUP_DEADLINE_REMINDER_MINUTES = 60   # 招募截止前多久提醒
 GROUP_ACTIVITY_REMINDER_MINUTES = 60   # 活動開始前多久提醒

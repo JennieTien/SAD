@@ -34,7 +34,7 @@ FLOORPLAN_ROW_GAP = 10   # 與 tools/extract_floorplan.py 相同：y 相差 10px
 
 
 def load_floorplan(code: str) -> list[dict]:
-    """讀取平面圖座位，回傳 [{seat_no, zone, row, col}]；row 在整館內連續（seat 表有 (library, row, col) 唯一限制）。"""
+    """讀取平面圖座位，回傳 [{seat_no, zone, row, col, floor}]（單一樓層、沒有標樓層的館 floor 為 None）；row 在整館內連續（seat 表有 (library, row, col) 唯一限制）。"""
     path = config.FRONTEND_DIR / "floorplans" / f"{code}.json"
     plan = json.loads(path.read_text(encoding="utf-8"))
     out, row = [], 0
@@ -49,19 +49,20 @@ def load_floorplan(code: str) -> list[dict]:
         for r in rows:
             row += 1
             for col, s in enumerate(sorted(r, key=lambda s: s["x"]), 1):
-                out.append({"seat_no": s["no"], "zone": zone, "row": row, "col": col})
+                out.append({"seat_no": s["no"], "zone": zone, "row": row, "col": col, "floor": s.get("floor")})
     return out
 
 
-def _floorplan_library(code, name, avail_ratio, away_ratio, flagged):
+def _floorplan_library(code, name, avail_ratio, away_ratio, reported):
     seats = load_floorplan(code)
     total = len(seats)
     cols = max(s["col"] for s in seats)
-    return (code, name, total, cols, round(total * avail_ratio), round(total * away_ratio), flagged)
+    return (code, name, total, cols, round(total * avail_ratio), round(total * away_ratio), reported)
 
 
-# (code, 名稱, 座位總數, 座位圖欄數, 空位, 暫離, 待回座)
-# 空位 / 暫離為企畫書示範數據；待回座與使用中由本 seed 合理分配，總和等於座位總數。
+# (code, 名稱, 座位總數, 座位圖欄數, 空位, 暫離, 已檢舉待館員處理)
+# 空位 / 暫離為企畫書示範數據；「已檢舉」也是暫離（已超時且有 1 筆待處理檢舉），
+# 與使用中由本 seed 合理分配，總和等於座位總數。
 # 五館的座位數都來自平面圖，空位與暫離沿用企畫書的比例（中正 12/48、9/48；達賢 7/36、6/36；商學院 5/30、4/30；法學院 6/24、3/24；綜院 8/24、2/24）。
 LIBRARIES = [
     _floorplan_library("zhongzheng", "中正圖書館", 12 / 48, 9 / 48, 3),
@@ -133,28 +134,30 @@ def _populate(conn, rng: random.Random, now: datetime) -> dict:
             (code, name, total, cols, order))
         lib_id = cur.lastrowid
         if code in FLOORPLAN_LIBRARIES:
-            layout = [(s["seat_no"], s["zone"], s["row"], s["col"]) for s in load_floorplan(code)]
+            layout = [(s["seat_no"], s["zone"], s["row"], s["col"], s["floor"]) for s in load_floorplan(code)]
         else:
             rows = math.ceil(total / cols)
             layout = []
             for i in range(total):
                 r, c = divmod(i, cols)
-                layout.append((str(i + 1), "A 區" if r < math.ceil(rows / 2) else "B 區", r + 1, c + 1))
+                layout.append((str(i + 1), "A 區" if r < math.ceil(rows / 2) else "B 區", r + 1, c + 1, None))
         seats = []
-        for seat_no, zone, r, c in layout:
+        for seat_no, zone, r, c, floor in layout:
             token = f"{code[:2]}{rng.getrandbits(48):012x}"
             cur = conn.execute(
-                "INSERT INTO seat(library_id, seat_no, qr_token, zone, pos_row, pos_col) VALUES (?, ?, ?, ?, ?, ?)",
-                (lib_id, seat_no, token, zone, r, c))
+                "INSERT INTO seat(library_id, seat_no, qr_token, zone, pos_row, pos_col, floor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (lib_id, seat_no, token, zone, r, c, floor))
             seats.append((cur.lastrowid, seat_no))
         lib_seats[code] = (lib_id, seats)
 
     # ---- 歷史資料（先建立，已結束的 session 不受唯一索引限制）----
-    history_count = _populate_history(conn, rng, now, lib_seats, seed_users)
+    admin_id = conn.execute("SELECT user_id FROM users WHERE role = 'admin' ORDER BY user_id").fetchone()[0]
+    history_count = _populate_history(conn, rng, now, lib_seats, seed_users, admin_id)
 
     # ---- 目前的座位狀態 ----
     current = 0
-    for code, name, total, cols, n_avail, n_away, n_flagged in LIBRARIES:
+    admin_ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE role = 'admin'")]
+    for code, name, total, cols, n_avail, n_away, n_reported in LIBRARIES:
         lib_id, seats = lib_seats[code]
         reserved = RESERVED_AVAILABLE.get(code, set())
         candidates = [s for s in seats if s[1] not in reserved]
@@ -162,9 +165,9 @@ def _populate(conn, rng: random.Random, now: datetime) -> dict:
         n_extra_avail = n_avail - len(reserved)
         in_use = candidates[n_extra_avail:]
         away_seats = in_use[:n_away]
-        flagged_seats = in_use[n_away:n_away + n_flagged]
-        occupied_seats = in_use[n_away + n_flagged:]
-        assert len(occupied_seats) + n_away + n_flagged + n_avail == total
+        reported_seats = in_use[n_away:n_away + n_reported]
+        occupied_seats = in_use[n_away + n_reported:]
+        assert len(occupied_seats) + n_away + n_reported + n_avail == total
 
         for seat_id, _ in occupied_seats:
             uid = free_users.pop()
@@ -175,46 +178,49 @@ def _populate(conn, rng: random.Random, now: datetime) -> dict:
 
         for idx, (seat_id, _) in enumerate(away_seats):
             uid = free_users.pop()
-            overdue = idx % 2 == 0          # 約一半已超過 30 分鐘，可直接測試檢舉
-            away_min = rng.randint(33, 70) if overdue else rng.randint(2, 25)
+            overdue = idx % 2 == 0          # 約一半已超過暫離上限，可直接測試檢舉
+            away_min = config.AWAY_LIMIT_MINUTES + rng.randint(3, 40) if overdue else rng.randint(2, 25)
             away_since = now - timedelta(minutes=away_min)
             started = away_since - timedelta(minutes=rng.randint(20, 180))
             sid = _insert_session(conn, uid, seat_id, "away", started, away_since=away_since)
             _log(conn, "sit", uid, sid, seat_id, started)
             _log(conn, "away", uid, sid, seat_id, away_since)
-            if overdue and idx == 0:        # 每館第一個超時座位已有 1 人檢舉
-                reporter = rng.choice([u for u in seed_users if u != uid])
-                _insert_report(conn, sid, reporter, away_since + timedelta(minutes=31), "pending")
             current += 1
 
-        for seat_id, seat_no in flagged_seats:
+        # 已超時並被 1 位同學檢舉、等待館員到場收走物品的座位
+        for seat_id, seat_no in reported_seats:
             uid = free_users.pop()
-            deadline = now + timedelta(minutes=rng.randint(4, 14))
-            flagged_at = deadline - timedelta(minutes=config.RETURN_DEADLINE_MINUTES)
-            away_since = flagged_at - timedelta(minutes=config.AWAY_LIMIT_MINUTES + rng.randint(1, 20))
+            reported_at = now - timedelta(minutes=rng.randint(2, 12))
+            away_since = reported_at - timedelta(minutes=config.AWAY_LIMIT_MINUTES + rng.randint(1, 20))
             started = away_since - timedelta(minutes=rng.randint(20, 180))
-            sid = _insert_session(conn, uid, seat_id, "flagged", started, away_since=away_since,
-                                  flagged_at=flagged_at, deadline=deadline, overdue_notified=1)
+            sid = _insert_session(conn, uid, seat_id, "away", started, away_since=away_since, overdue_notified=1)
             _log(conn, "sit", uid, sid, seat_id, started)
             _log(conn, "away", uid, sid, seat_id, away_since)
             _log(conn, "away_overdue", uid, sid, seat_id, away_since + timedelta(minutes=config.AWAY_LIMIT_MINUTES))
-            r1, r2 = rng.sample([u for u in seed_users if u != uid], 2)
-            _insert_report(conn, sid, r1, flagged_at - timedelta(minutes=rng.randint(1, 10)), "escalated", 1)
-            _insert_report(conn, sid, r2, flagged_at, "escalated", 1)
-            _log(conn, "flagged", uid, sid, seat_id, flagged_at, actor=None,
-                 detail="已有 2 位同學檢舉，需於 15 分鐘內回座")
+            reporter = rng.choice([u for u in seed_users if u != uid])
+            _insert_report(conn, sid, reporter, reported_at, "pending")
+            _log(conn, "reported", uid, sid, seat_id, reported_at, actor=None,
+                 detail="暫離超時被同學檢舉，等待館員處理")
+            label = f"{name} {seat_no} 號座位"
             conn.execute(
-                "INSERT INTO notification(user_id, type, title, body, created_at) VALUES (?, 'flagged', ?, ?, ?)",
-                (uid, "座位已被檢舉，請儘速回座",
-                 f"你的座位（{name} {seat_no} 號座位）已經收到 2 位同學檢舉，請於 15 分鐘內返回座位，否則系統將自動釋出座位。",
-                 _iso(flagged_at)))
+                "INSERT INTO notification(user_id, type, title, body, created_at) VALUES (?, 'reported', ?, ?, ?)",
+                (uid, "你的座位已被檢舉",
+                 f"你在{label}的暫離已超過 {config.AWAY_LIMIT_MINUTES} 分鐘並被同學檢舉，館員將前往處理。"
+                 f"請儘快返回座位，館員確認後座位會被釋出並記違規一次。", _iso(reported_at)))
+            for admin_id in admin_ids:
+                conn.execute(
+                    "INSERT INTO notification(user_id, type, title, body, created_at, link) "
+                    "VALUES (?, 'report_filed', ?, ?, ?, '#/admin/reports')",
+                    (admin_id, "有新的座位檢舉待處理",
+                     f"{label}暫離已超過 {config.AWAY_LIMIT_MINUTES} 分鐘並被同學檢舉，"
+                     f"請前往收走物品後在後台按「確認檢舉」釋出座位。", _iso(reported_at)))
             current += 1
 
     return {"libraries": len(LIBRARIES), "users": SEED_STUDENT_COUNT + len(DEMO_ACCOUNTS),
             "active_sessions": current, "history_sessions": history_count}
 
 
-def _populate_history(conn, rng, now, lib_seats, seed_users) -> int:
+def _populate_history(conn, rng, now, lib_seats, seed_users, admin_id) -> int:
     count = 0
     tz = timezone(timedelta(hours=config.LOCAL_TZ_OFFSET_HOURS))
     local_today = now.astimezone(tz).date()
@@ -237,32 +243,37 @@ def _populate_history(conn, rng, now, lib_seats, seed_users) -> int:
                 uid = rng.choice(seed_users)
                 roll = rng.random()
                 reason = "leave"
-                if roll < 0.05:
-                    reason = "auto_release"
+                reported_release = roll < 0.05     # 暫離超時被檢舉，館員收走物品後釋出
+                if reported_release:
+                    reason = "admin_release"
                 elif roll < 0.08:
                     reason = "switch"
                 elif roll < 0.10:
                     reason = "admin_release"
-                away_since = flagged_at = deadline = None
-                if reason == "auto_release":
-                    away_since = end - timedelta(minutes=config.AWAY_LIMIT_MINUTES + config.RETURN_DEADLINE_MINUTES + 5)
-                    flagged_at = end - timedelta(minutes=config.RETURN_DEADLINE_MINUTES)
-                    deadline = end
+                away_since = reported_at = None
+                if reported_release:
+                    reported_at = end - timedelta(minutes=rng.randint(5, 20))
+                    away_since = reported_at - timedelta(minutes=config.AWAY_LIMIT_MINUTES + rng.randint(1, 15))
                 cur = conn.execute(
                     "INSERT INTO seat_session(user_id, seat_id, status, started_at, away_since, overdue_notified, "
-                    "flagged_at, deadline, ended_at, end_reason) VALUES (?, ?, 'ended', ?, ?, ?, ?, ?, ?, ?)",
+                    "ended_at, end_reason) VALUES (?, ?, 'ended', ?, ?, ?, ?, ?)",
                     (uid, seat_id, _iso(start), _iso(away_since) if away_since else None,
-                     1 if away_since else 0, _iso(flagged_at) if flagged_at else None,
-                     _iso(deadline) if deadline else None, _iso(end), reason))
+                     1 if away_since else 0, _iso(end), reason))
                 sid = cur.lastrowid
                 count += 1
-                if reason == "auto_release":
+                if reported_release:
                     _log(conn, "away_overdue", uid, sid, seat_id, away_since + timedelta(minutes=config.AWAY_LIMIT_MINUTES))
-                    for r in rng.sample([u for u in seed_users if u != uid], 2):
-                        _insert_report(conn, sid, r, flagged_at - timedelta(minutes=rng.randint(0, 4)), "upheld", 1)
+                    r = rng.choice([u for u in seed_users if u != uid])
+                    started_handling = reported_at + (end - reported_at) / 2   # 不使用亂數，避免改變其他示範資料
+                    conn.execute(
+                        "INSERT INTO report(session_id, reporter_id, created_at, status, reviewed_by, reviewed_at, "
+                        "review_action, processing_started_at, processing_by, released_at) "
+                        "VALUES (?, ?, ?, 'upheld', ?, ?, 'confirm', ?, ?, ?)",
+                        (sid, r, _iso(reported_at), admin_id, _iso(end), _iso(started_handling), admin_id, _iso(end)))
                     conn.execute(
                         "INSERT INTO violation(session_id, user_id, created_at, reason) VALUES (?, ?, ?, ?)",
-                        (sid, uid, _iso(end), "經 2 位同學檢舉後，15 分鐘內未返回座位，系統自動釋出"))
+                        (sid, uid, _iso(end),
+                         f"暫離超過 {config.AWAY_LIMIT_MINUTES} 分鐘經同學檢舉，館員確認後釋出座位"))
                 elif rng.random() < 0.08:
                     # 暫離超時但有人檢舉後及時回座 / 或被館員撤銷
                     t = start + timedelta(minutes=10)
@@ -273,20 +284,18 @@ def _populate_history(conn, rng, now, lib_seats, seed_users) -> int:
     return count
 
 
-def _insert_session(conn, uid, seat_id, status, started, *, away_since=None, flagged_at=None, deadline=None,
-                    overdue_notified=0):
+def _insert_session(conn, uid, seat_id, status, started, *, away_since=None, overdue_notified=0):
     cur = conn.execute(
-        "INSERT INTO seat_session(user_id, seat_id, status, started_at, away_since, overdue_notified, flagged_at, deadline) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (uid, seat_id, status, _iso(started), _iso(away_since) if away_since else None, overdue_notified,
-         _iso(flagged_at) if flagged_at else None, _iso(deadline) if deadline else None))
+        "INSERT INTO seat_session(user_id, seat_id, status, started_at, away_since, overdue_notified) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (uid, seat_id, status, _iso(started), _iso(away_since) if away_since else None, overdue_notified))
     return cur.lastrowid
 
 
-def _insert_report(conn, sid, reporter, at, status, threshold=0):
+def _insert_report(conn, sid, reporter, at, status):
     conn.execute(
-        "INSERT INTO report(session_id, reporter_id, created_at, status, threshold_reached) VALUES (?, ?, ?, ?, ?)",
-        (sid, reporter, _iso(at), status, threshold))
+        "INSERT INTO report(session_id, reporter_id, created_at, status) VALUES (?, ?, ?, ?)",
+        (sid, reporter, _iso(at), status))
 
 
 def _log(conn, action, uid, sid, seat_id, at, actor="self", detail=None):
@@ -306,21 +315,38 @@ DISCUSSION_RANDOM_SEED = 20261203
 MOCK_BOOKING_DAYS = 7          # 今天起 7 天內產生模擬的既有預約（第 8 天以後完全空閒，方便測試）
 MOCK_NOTE = "測試資料：模擬學校討論室系統中的既有預約"
 
-# (library code, 編號, 名稱, 容量, 說明)
+# 討論室與使用人數依「國立政治大學圖書館討論空間借用要點」（111.10.21 第 489 次主管會報修訂）第二點。
+# 法學院圖書館不在要點範圍內，因此沒有討論室。可預約時段與既有預約仍為測試資料。
+# (library code, 編號, 名稱, 最低報到人數, 人數上限)
 DISCUSSION_ROOMS = [
-    ("zhongzheng", "ZZ-D01", "討論室 1", 6, "白板、壁掛螢幕"),
-    ("zhongzheng", "ZZ-D02", "討論室 2", 6, "白板"),
-    ("zhongzheng", "ZZ-D03", "討論室 3", 8, "白板、HDMI 投影"),
-    ("zhongzheng", "ZZ-D04", "大型討論室", 12, "大型螢幕、視訊設備"),
-    ("daxian", "DX-D01", "討論室 1", 4, "小型討論桌、白板"),
-    ("daxian", "DX-D02", "討論室 2", 6, "白板、壁掛螢幕"),
-    ("daxian", "DX-D03", "討論室 3", 6, "白板"),
-    ("daxian", "DX-D04", "團體討論室", 10, "大型螢幕"),
-    ("commerce", "CM-D01", "討論室 1", 6, "白板、壁掛螢幕"),
-    ("commerce", "CM-D02", "討論室 2", 8, "投影設備"),
-    ("social", "SS-D01", "討論室 1", 6, "白板"),
-    ("social", "SS-D02", "討論室 2", 8, "白板、壁掛螢幕"),
-    ("social", "SS-D03", "研討室", 12, "投影、視訊設備"),
+    ("zhongzheng", "ZZ-A", "集思小間 A", 5, 10),
+    ("zhongzheng", "ZZ-B", "集思小間 B", 3, 6),
+    ("zhongzheng", "ZZ-C", "集思小間 C", 3, 6),
+    ("zhongzheng", "ZZ-D", "集思小間 D", 3, 6),
+    ("commerce", "CM-1", "研討室（一）", 3, 8),
+    ("commerce", "CM-2", "研討室（二）", 3, 12),
+    ("social", "SS-1", "研討室", 3, 12),
+    ("daxian", "DX-401", "401 討論室", 3, 6),
+    ("daxian", "DX-402", "402 討論室", 3, 6),
+    ("daxian", "DX-403", "403 討論室", 3, 6),
+    ("daxian", "DX-404", "404 討論室", 3, 9),
+    ("daxian", "DX-501", "501 討論室", 1, 4),
+    ("daxian", "DX-502", "502 討論室", 3, 6),
+    ("daxian", "DX-503", "503 討論室", 3, 6),
+    ("daxian", "DX-504", "504 討論室", 3, 6),
+    ("daxian", "DX-505", "505 討論室", 3, 6),
+    ("daxian", "DX-506", "506 討論室", 3, 6),
+    ("daxian", "DX-507", "507 討論室", 3, 6),
+    ("daxian", "DX-508", "508 討論室", 3, 6),
+    ("daxian", "DX-509", "509 討論室", 3, 6),
+    ("daxian", "DX-510", "510 討論室", 5, 15),
+    ("daxian", "DX-511", "511 討論室", 5, 15),
+    ("daxian", "DX-701", "701 討論室", 1, 4),
+    ("daxian", "DX-702", "702 討論室", 3, 6),
+    ("daxian", "DX-703", "703 討論室", 3, 6),
+    ("daxian", "DX-704", "704 討論室", 3, 6),
+    ("daxian", "DX-705", "705 討論室", 3, 6),
+    ("daxian", "DX-814", "814 討論室", 5, 24),
 ]
 
 
@@ -340,11 +366,11 @@ def _populate_discussion(conn, now: datetime) -> dict:
         return gs.to_utc(d.isoformat(), hm)
 
     rooms = {}
-    for code, room_no, name, cap, desc in DISCUSSION_ROOMS:
+    for code, room_no, name, min_people, cap in DISCUSSION_ROOMS:
         lib_id = conn.execute("SELECT library_id FROM library WHERE code = ?", (code,)).fetchone()[0]
         cur = conn.execute(
-            "INSERT INTO discussion_room(library_id, room_no, room_name, capacity, description) VALUES (?, ?, ?, ?, ?)",
-            (lib_id, room_no, name, cap, desc + "（示範資料）"))
+            "INSERT INTO discussion_room(library_id, room_no, room_name, capacity, min_people) VALUES (?, ?, ?, ?, ?)",
+            (lib_id, room_no, name, cap, min_people))
         rooms[room_no] = (cur.lastrowid, lib_id)
 
     def add_group(organizer, room_no, day, start, end, min_m, max_m, name, desc, deadline, created, members):
@@ -369,14 +395,14 @@ def _populate_discussion(conn, now: datetime) -> dict:
         return {"rooms": len(DISCUSSION_ROOMS), "groups": 0, "mock_bookings": 0}   # 沒有示範帳號：只建立討論室
 
     # 1) 招募中：1 / 3 人
-    add_group(s1, "DX-D02", 2, "14:00", "17:00", 3, 6, "115-2 統計學期末考讀書團",
+    add_group(s1, "DX-502", 2, "14:00", "17:00", 3, 6, "115-2 統計學期末考讀書團",
               "一起準備統計學期末考，互相討論題目。", local(1, "22:00"), now - timedelta(hours=5), [])
     # 2) 招募中：2 / 3 人，再 1 人加入就會自動成團（課堂展示用）
-    add_group(s2, "ZZ-D03", 1, "19:00", "21:00", 3, 5, "會計學期末小組報告討論",
+    add_group(s2, "ZZ-B", 1, "19:00", "21:00", 3, 5, "會計學期末小組報告討論",
               "分工整理期末報告投影片，歡迎同組或修同一門課的同學。", local(1, "18:00"), now - timedelta(hours=8), [s3])
     # 3) 已成團且活動已結束（含聊天紀錄）：測試學生 A 發起，B、C 參加
     created = now - timedelta(days=6)
-    gid, room_id, date_str = add_group(a, "CM-D01", -3, "10:00", "12:00", 3, 4, "微積分期中考衝刺",
+    gid, room_id, date_str = add_group(a, "CM-1", -3, "10:00", "12:00", 3, 4, "微積分期中考衝刺",
                                        "期中考前最後衝刺，一起寫考古題。", local(-4, "22:00"), created, [b, c])
     formed_at = created + timedelta(hours=6)
     conn.execute("UPDATE group_invitation SET status = 'formed', formed_at = ?, activity_reminded = 1 WHERE group_id = ?",
@@ -387,7 +413,7 @@ def _populate_discussion(conn, now: datetime) -> dict:
         "source, status_note, created_at, updated_at) VALUES (?, ?, ?, ?, '10:00', '12:00', 'confirmed', 'group', ?, ?, ?)",
         (room_id, a, gid, date_str, "示範資料：模擬館員已確認預約", _iso(formed_at), _iso(formed_at + timedelta(hours=3))))
     for i, (sender, text) in enumerate([
-        (a, "大家好！成團了，我們週六 10 點在商學院討論室 1 見。"),
+        (a, "大家好！成團了，我們週六 10 點在商圖研討室（一）見。"),
         (b, "好的～我會帶去年的考古題。"),
         (c, "我負責整理積分技巧的筆記。"),
         (a, "場地館員已經確認了，到時候見！"),
@@ -396,7 +422,7 @@ def _populate_discussion(conn, now: datetime) -> dict:
         conn.execute("INSERT INTO chat_message(chat_id, sender_id, content, sent_at) VALUES (?, ?, ?, ?)",
                      (chat, sender, text, _iso(formed_at + timedelta(hours=2 + i * 10))))
     # 4) 未成團（已截止）：測試學生 B 曾參加
-    gid, _, _ = add_group(s4, "SS-D02", -2, "15:00", "17:00", 4, 6, "英文簡報練習",
+    gid, _, _ = add_group(s4, "SS-1", -2, "15:00", "17:00", 4, 6, "英文簡報練習",
                           "互相練習英文簡報並給回饋。", local(-3, "12:00"), now - timedelta(days=5), [b])
     conn.execute("UPDATE group_invitation SET status = 'failed', closed_at = recruitment_deadline WHERE group_id = ?",
                  (gid,))

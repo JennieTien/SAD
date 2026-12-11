@@ -33,10 +33,11 @@ def discussion_rooms(user=Depends(get_current_user), conn=Depends(get_db),
 @router.get("/discussion/recommend")
 def discussion_recommend(library_id: int, date: str, start: str, end: str,
                          max_members: int = Query(ge=2, le=30),
+                         min_members: int | None = Query(None, ge=2, le=30),
                          user=Depends(get_current_user), conn=Depends(get_db)):
     _sweep(conn)
     return gs.recommend_room(conn, library_id=library_id, date_str=date, start=start, end=end,
-                             max_members=max_members)
+                             max_members=max_members, min_members=min_members)
 
 
 # ---------------------------------------------------------------- 揪團
@@ -57,9 +58,9 @@ class GroupIn(BaseModel):
 @router.get("/groups")
 def list_groups(user=Depends(get_current_user), conn=Depends(get_db),
                 library_id: int | None = None, date: str | None = None,
-                scope: str = Query("open", pattern="^(open|all)$"), q: str | None = Query(None, max_length=60)):
+                q: str | None = Query(None, max_length=60)):
     _sweep(conn)
-    return gs.lobby(conn, user, library_id=library_id, date_str=date, scope=scope, q=q)
+    return gs.lobby(conn, user, library_id=library_id, date_str=date, q=q)
 
 
 @router.post("/groups", status_code=201)

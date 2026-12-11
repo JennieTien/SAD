@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db, group_services, seed, services
 from .errors import ApiError
-from .routers import admin, auth, dev, events, groups, libraries, me, reports, sessions
+from .routers import admin, auth, dev, events, groups, libraries, me, reports, sessions, staff
 
 logger = logging.getLogger("seats")
 
@@ -43,7 +43,7 @@ async def scheduler_loop():
     while True:
         try:
             result = await run_in_threadpool(sweep_once)
-            if result["auto_released"] or result["overdue_marked"]:
+            if result["overdue_marked"]:
                 logger.info("sweep: %s", result)
             g_result = await run_in_threadpool(group_sweep_once)
             if any(g_result.values()):
@@ -103,7 +103,7 @@ async def no_cache_static(request: Request, call_next):
 
 
 for r in (auth.router, libraries.router, sessions.router, reports.router, me.router, admin.router,
-          events.router, dev.router, groups.router):
+          events.router, dev.router, groups.router, staff.router):
     app.include_router(r)
 
 

@@ -49,7 +49,7 @@ export async function mount(el, { state, params }) {
         <p class="muted small">發起人：${esc(g.organizer.name)}${me.is_organizer ? '（我）' : ''}・建立於 ${fmtDateTime(g.created_at)}</p>
         <dl class="kv gdetail-kv">
           <div><dt>圖書館</dt><dd>${esc(g.library_name)}</dd></div>
-          <div><dt>討論室</dt><dd>${esc(g.room.room_name)}（${esc(g.room.room_no)}）<div class="small muted">可容納 ${g.room.capacity} 人</div></dd></div>
+          <div><dt>討論室</dt><dd>${esc(g.room.room_name)}（${esc(g.room.room_no)}）<div class="small muted">使用人數 ${g.room.min_people}～${g.room.capacity} 人</div></dd></div>
           <div><dt>活動日期</dt><dd>${fmtDate(g.starts_at)}</dd></div>
           <div><dt>活動時間</dt><dd>${g.start_time}～${g.end_time}</dd></div>
           <div><dt>招募截止</dt><dd>${fmtDateTime(g.recruitment_deadline)}</dd></div>

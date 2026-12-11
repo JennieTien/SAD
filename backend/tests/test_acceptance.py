@@ -26,13 +26,13 @@ def active_sessions(conn, user_student_no):
         "WHERE u.student_no = ? AND ss.status <> 'ended'", (user_student_no,)).fetchall()
 
 
-def overdue_away_session(client, users, free_seat, who="A", minutes=31):
+def overdue_away_session(client, users, free_seat, who="A", minutes=None):
     """讓某位學生入座→暫離→時間經過 minutes 分鐘，回傳 session_id。"""
     res = sit(client, users[who], free_seat())
     assert res.status_code == 201, res.text
     sid = res.json()["session_id"]
     assert client.post(f"/api/sessions/{sid}/away", headers=users[who]).status_code == 200
-    clock.advance(minutes=minutes)
+    clock.advance(minutes=config.AWAY_LIMIT_MINUTES + 1 if minutes is None else minutes)
     return sid
 
 
@@ -40,12 +40,17 @@ def report(client, h, sid):
     return client.post("/api/reports", json={"session_id": sid}, headers=h)
 
 
-def flagged_session(client, users, free_seat):
+def reported_session(client, users, free_seat):
+    """A 暫離超時 → B 檢舉（通知館員），回傳 (session_id, report_id)。"""
     sid = overdue_away_session(client, users, free_seat)
-    assert report(client, users["B"], sid).status_code == 201
-    res = report(client, users["C"], sid)
-    assert res.status_code == 201 and res.json()["flagged"] is True
-    return sid
+    res = report(client, users["B"], sid)
+    assert res.status_code == 201, res.text
+    return sid, res.json()["report_id"]
+
+
+def review(client, users, rid, action, note=None):
+    return client.post(f"/api/admin/reports/{rid}/review", json={"action": action, "note": note},
+                       headers=users["admin"])
 
 
 # ---------------------------------------------------------------- T1 一人一席
@@ -121,7 +126,8 @@ def test_T3_not_overdue(client, users, conn, free_seat):
     sid = overdue_away_session(client, users, free_seat, "A", minutes=20)
     res = report(client, users["B"], sid)
     assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_OVERDUE"
-    assert 590 <= res.json()["error"]["remaining_seconds"] <= 600
+    expected = (config.AWAY_LIMIT_MINUTES - 20) * 60
+    assert expected - 10 <= res.json()["error"]["remaining_seconds"] <= expected
     assert conn.execute("SELECT COUNT(*) FROM report WHERE session_id = ?", (sid,)).fetchone()[0] == 0
 
 
@@ -136,7 +142,7 @@ def test_T3b_cannot_report_occupied_seat(client, users, free_seat):
 def test_T4_duplicate_report(client, users, conn, free_seat):
     sid = overdue_away_session(client, users, free_seat, "A")
     first = report(client, users["B"], sid)
-    assert first.status_code == 201 and first.json()["report_count"] == 1 and first.json()["flagged"] is False
+    assert first.status_code == 201 and first.json()["status"] == "pending"
     again = report(client, users["B"], sid)
     assert again.status_code == 409 and again.json()["error"]["code"] == "DUPLICATE_REPORT"
     row = conn.execute("SELECT status FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
@@ -144,78 +150,94 @@ def test_T4_duplicate_report(client, users, conn, free_seat):
     assert conn.execute("SELECT COUNT(*) FROM report WHERE session_id = ?", (sid,)).fetchone()[0] == 1
 
 
-# ---------------------------------------------------------------- T5 雙人檢舉
+# ---------------------------------------------------------------- T5 一人檢舉即通知館員
 
-def test_T5_two_reports_flag_seat(client, users, conn, free_seat):
-    sid = overdue_away_session(client, users, free_seat, "A")
-    r1 = report(client, users["B"], sid).json()
-    assert r1["report_count"] == 1 and not r1["flagged"]
-    r2 = report(client, users["C"], sid).json()
-    assert r2["report_count"] == 2 and r2["flagged"] is True and r2["deadline"]
-
+def test_T5_single_report_notifies_admin(client, users, conn, free_seat):
+    sid, rid = reported_session(client, users, free_seat)
+    # 座位不會被立即釋出，維持暫離（可檢舉）狀態，等待館員處理
     cur = me(client, users["A"])["current_seat"]
-    assert cur["status"] == "flagged"
-    assert cur["deadline_remaining_seconds"] == config.RETURN_DEADLINE_MINUTES * 60
-    notes = client.get("/api/me/notifications", headers=users["A"]).json()["items"]
-    flagged = [n for n in notes if n["type"] == "flagged"]
-    assert flagged and "2 位同學檢舉" in flagged[0]["body"] and "15 分鐘內返回座位" in flagged[0]["body"]
-    # 第三人不能再檢舉已進入待回座的座位
-    third = report(client, users["admin"], sid)
-    assert third.status_code == 403   # 館員不可檢舉
-    assert all(r["threshold_reached"] for r in client.get("/api/me/reports", headers=users["B"]).json()["items"])
+    assert cur["status"] == "away" and cur["is_overdue"] and cur["report_count"] == 1
+    assert "deadline" not in cur and "flagged_at" not in cur
+    admin_notes = client.get("/api/me/notifications", headers=users["admin"]).json()["items"]
+    assert admin_notes[0]["type"] == "report_filed" and admin_notes[0]["link"] == "#/admin/reports"
+    owner_notes = [n["type"] for n in client.get("/api/me/notifications", headers=users["A"]).json()["items"]]
+    assert "reported" in owner_notes
+    # 已有人檢舉：其他同學看不到檢舉按鈕，也不能再檢舉
+    lib = conn.execute("SELECT s.library_id FROM seat_session ss JOIN seat s ON s.seat_id = ss.seat_id "
+                       "WHERE ss.session_id = ?", (sid,)).fetchone()[0]
+    seat = next(x for x in client.get(f"/api/libraries/{lib}/seats", headers=users["C"]).json()["seats"]
+                if x["session_id"] == sid)
+    assert seat["can_report"] is False and seat["report_count"] == 1
+    res = report(client, users["C"], sid)
+    assert res.status_code == 409 and res.json()["error"]["code"] == "ALREADY_REPORTED"
+    assert report(client, users["admin"], sid).status_code == 403   # 館員不可檢舉
+    libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
+    assert sum(l["reported"] for l in libs) >= 1
 
 
-def test_T5b_report_on_flagged_is_rejected(client, users, conn, free_seat):
-    sid = flagged_session(client, users, free_seat)
+def test_T5b_report_on_reported_seat_is_rejected(client, users, free_seat):
+    sid, _ = reported_session(client, users, free_seat)
     # 自我檢舉的判斷優先於其他狀態；已檢舉者再檢舉為重複檢舉
     assert report(client, users["A"], sid).json()["error"]["code"] == "SELF_REPORT"
     assert report(client, users["B"], sid).json()["error"]["code"] == "DUPLICATE_REPORT"
 
 
-# ---------------------------------------------------------------- T6 期限內返回
+def test_no_automatic_release_without_admin(client, users, conn, free_seat):
+    sid, _ = reported_session(client, users, free_seat)
+    clock.advance(minutes=180)
+    sweep_once()     # 排程只標記超時，不會自動釋出座位
+    row = conn.execute("SELECT status FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
+    assert row["status"] == "away"
+    assert me(client, users["A"])["user"]["violation_count"] == 0
 
-def test_T6_return_within_deadline(client, users, conn, free_seat):
-    sid = flagged_session(client, users, free_seat)
-    clock.advance(minutes=10)
-    sweep_once()
+
+# ---------------------------------------------------------------- T6 館員處理前返回
+
+def test_T6_return_before_admin_confirms(client, users, conn, free_seat):
+    sid, rid = reported_session(client, users, free_seat)
     res = client.post(f"/api/sessions/{sid}/return", headers=users["A"])
-    assert res.status_code == 200 and res.json()["was_flagged"] is True
+    assert res.status_code == 200 and res.json()["reports_cleared"] == 1
     data = me(client, users["A"])
     assert data["current_seat"]["status"] == "occupied"
     assert data["current_seat"]["report_count"] == 0
     assert data["user"]["violation_count"] == 0
     statuses = {r[0] for r in conn.execute("SELECT status FROM report WHERE session_id = ?", (sid,))}
     assert statuses == {"cleared"}   # 保留歷史，只改狀態
+    # 館員到場時使用者已回座：不能再確認釋出
+    res = review(client, users, rid, "confirm")
+    assert res.status_code == 409 and res.json()["error"]["code"] == "REPORT_NOT_PENDING"
+    assert me(client, users["A"])["current_seat"]["status"] == "occupied"
 
 
-# ---------------------------------------------------------------- T7 逾時未返回
+# ---------------------------------------------------------------- T7 館員確認後釋出
 
-def test_T7_auto_release_by_scheduler(client, users, conn, free_seat):
-    sid = flagged_session(client, users, free_seat)
-    clock.advance(minutes=config.RETURN_DEADLINE_MINUTES + 1)
-    result = sweep_once()     # 後端排程，不需要任何使用者開啟網頁
-    assert result["auto_released"] == 1
+def test_T7_admin_confirm_releases_seat(client, users, conn, free_seat):
+    sid, rid = reported_session(client, users, free_seat)
+    seat_id = conn.execute("SELECT seat_id FROM seat_session WHERE session_id = ?", (sid,)).fetchone()[0]
+    res = review(client, users, rid, "confirm", "物品已收至櫃台")
+    assert res.status_code == 200 and res.json()["released"] is True
 
     row = conn.execute("SELECT status, end_reason FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
-    assert row["status"] == "ended" and row["end_reason"] == "auto_release"
+    assert row["status"] == "ended" and row["end_reason"] == "admin_release"
+    r = conn.execute("SELECT status, review_action, reviewed_by FROM report WHERE report_id = ?", (rid,)).fetchone()
+    assert r["status"] == "upheld" and r["review_action"] == "confirm" and r["reviewed_by"]
     data = me(client, users["A"])
     assert data["current_seat"] is None
     assert data["user"]["violation_count"] == 1
     v = client.get("/api/me/violations", headers=users["A"]).json()
     assert v["violation_count"] == 1 and len(v["items"]) == 1
     hist = client.get("/api/me/history", headers=users["A"]).json()["items"]
-    assert hist[0]["action"] == "auto_release"
+    assert [h["action"] for h in hist[:2]] == ["admin_release", "admin_confirm_report"]
+    b_notes = [n["type"] for n in client.get("/api/me/notifications", headers=users["B"]).json()["items"]]
+    assert "report_upheld" in b_notes
     res = client.post(f"/api/sessions/{sid}/return", headers=users["A"])
-    assert res.status_code == 409 and res.json()["error"]["code"] == "DEADLINE_PASSED"
+    assert res.status_code == 409 and res.json()["error"]["code"] == "SEAT_RELEASED"
+    again = review(client, users, rid, "confirm")
+    assert again.status_code == 409 and again.json()["error"]["code"] == "ALREADY_CONFIRMED"
     assert me(client, users["A"])["user"]["violation_count"] == 1   # 不會重複計算
-
-
-def test_T7b_late_return_is_rejected_even_before_scheduler_runs(client, users, free_seat):
-    sid = flagged_session(client, users, free_seat)
-    clock.advance(minutes=config.RETURN_DEADLINE_MINUTES, seconds=1)
-    res = client.post(f"/api/sessions/{sid}/return", headers=users["A"])
-    assert res.status_code == 409 and res.json()["error"]["code"] == "DEADLINE_PASSED"
-    assert me(client, users["A"])["user"]["violation_count"] == 1
+    assert sit(client, users["C"], seat_id).status_code == 201       # 座位已可被他人使用
+    logs = client.get("/api/admin/logs", headers=users["admin"]).json()["items"]
+    assert "admin_confirm_report" in [l["action"] for l in logs[:2]]
 
 
 # ---------------------------------------------------------------- T8 同時入座
@@ -262,17 +284,13 @@ def test_T8b_database_blocks_double_booking(conn, free_seat):
 
 # ---------------------------------------------------------------- T9 管理員撤銷檢舉
 
-def test_T9_admin_revokes_flagged_report(client, users, conn, free_seat):
-    sid = flagged_session(client, users, free_seat)
-    rid = conn.execute("SELECT report_id FROM report r JOIN users u ON u.user_id = r.reporter_id "
-                       "WHERE r.session_id = ? AND u.student_no = '113000002'", (sid,)).fetchone()[0]
-    res = client.post(f"/api/admin/reports/{rid}/review", json={"action": "revoke", "note": "誤判"},
-                      headers=users["admin"])
-    assert res.status_code == 200 and res.json()["unflagged"] is True
+def test_T9_admin_revokes_report(client, users, conn, free_seat):
+    sid, rid = reported_session(client, users, free_seat)
+    res = review(client, users, rid, "revoke", "誤判")
+    assert res.status_code == 200 and res.json()["released"] is False
 
     cur = me(client, users["A"])["current_seat"]
-    assert cur["status"] == "away" and cur["deadline"] is None and cur["report_count"] == 1
-    # 超過原本的回座期限也不會被釋出、不記違規
+    assert cur["status"] == "away" and cur["report_count"] == 0
     clock.advance(minutes=30)
     sweep_once()
     data = me(client, users["A"])
@@ -282,16 +300,16 @@ def test_T9_admin_revokes_flagged_report(client, users, conn, free_seat):
     assert row["status"] == "revoked" and row["reviewed_by"] and row["review_note"] == "誤判"   # 紀錄保留
     logs = client.get("/api/admin/logs", headers=users["admin"]).json()["items"]
     assert logs[0]["action"] == "admin_revoke_report"
+    # 撤銷後座位仍是可檢舉，其他同學可以重新檢舉
+    assert report(client, users["C"], sid).status_code == 201
+    assert review(client, users, rid, "confirm").json()["error"]["code"] == "ALREADY_REVOKED"
 
 
-def test_T9b_revoke_after_auto_release_voids_violation(client, users, conn, free_seat):
-    sid = flagged_session(client, users, free_seat)
-    clock.advance(minutes=16)
-    sweep_once()
+def test_T9b_revoke_after_confirm_voids_violation(client, users, conn, free_seat):
+    sid, rid = reported_session(client, users, free_seat)
+    assert review(client, users, rid, "confirm").status_code == 200
     assert me(client, users["A"])["user"]["violation_count"] == 1
-    rid = conn.execute("SELECT report_id FROM report WHERE session_id = ? ORDER BY report_id LIMIT 1",
-                       (sid,)).fetchone()[0]
-    res = client.post(f"/api/admin/reports/{rid}/review", json={"action": "revoke"}, headers=users["admin"])
+    res = review(client, users, rid, "revoke")
     assert res.status_code == 200 and res.json()["violation_revoked"] is True
     assert me(client, users["A"])["user"]["violation_count"] == 0
     v = conn.execute("SELECT revoked_at FROM violation WHERE session_id = ?", (sid,)).fetchone()
@@ -351,7 +369,7 @@ def test_away_timer_is_server_side_and_survives_reload(client, users, free_seat)
     # 時鐘是「真實時間 + 偏移」，兩次請求之間可能剛好跨過一秒，容許 1 秒誤差
     extra = cur["away_elapsed_seconds"] - (11 * 60 + 28)
     assert extra in (0, 1)
-    assert cur["away_remaining_seconds"] == 18 * 60 + 32 - extra
+    assert cur["away_remaining_seconds"] == config.AWAY_LIMIT_MINUTES * 60 - (11 * 60 + 28) - extra
     assert cur["is_overdue"] is False
 
 
@@ -418,13 +436,15 @@ def test_libraries_are_isolated(client, users, conn):
     libs = client.get("/api/libraries", headers=users["A"]).json()["libraries"]
     assert [l["name"] for l in libs] == ["中正圖書館", "達賢圖書館", "商學院圖書館", "法學院圖書館", "綜院圖書館"]
     # 五館都依平面圖：中正（2F～4F 共 1308 席）、達賢（2F～7F 共 683 席）、商學院（233 席）、法學院（2F 共 168 席）、綜院（B1～2F 共 270 席）
-    expected = {"中正圖書館": (1308, 327, 245), "達賢圖書館": (683, 133, 114), "商學院圖書館": (233, 39, 31),
-                "法學院圖書館": (168, 42, 21), "綜院圖書館": (270, 90, 22)}
+    # 暫離含「已檢舉、等待館員處理」的座位（seed：暫離 + 已檢舉）
+    expected = {"中正圖書館": (1308, 327, 245 + 3), "達賢圖書館": (683, 133, 114 + 2), "商學院圖書館": (233, 39, 31 + 2),
+                "法學院圖書館": (168, 42, 21 + 1), "綜院圖書館": (270, 90, 22 + 1)}
     all_ids = set()
     for l in libs:
         total, avail, away = expected[l["name"]]
         assert (l["total_seats"], l["available"], l["away"]) == (total, avail, away)
-        assert l["available"] + l["occupied"] + l["away"] + l["flagged"] == l["total_seats"]
+        assert l["available"] + l["occupied"] + l["away"] == l["total_seats"]
+        assert "flagged" not in l and l["reported"] == expected[l["name"]][2] - (l["away"] - l["reported"])
         seats = client.get(f"/api/libraries/{l['library_id']}/seats", headers=users["A"]).json()["seats"]
         assert len(seats) == total
         nos = [s["seat_no"] for s in seats]
@@ -490,8 +510,8 @@ def test_statistics(client, users):
 def test_dev_fast_forward(client, users, free_seat):
     sid = sit(client, users["A"], free_seat()).json()["session_id"]
     client.post(f"/api/sessions/{sid}/away", headers=users["A"])
-    assert client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": 31},
+    assert client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": config.AWAY_LIMIT_MINUTES + 1},
                        headers=users["A"]).status_code == 403
-    res = client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": 31}, headers=users["admin"])
+    res = client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": config.AWAY_LIMIT_MINUTES + 1}, headers=users["admin"])
     assert res.status_code == 200
     assert report(client, users["B"], sid).status_code == 201

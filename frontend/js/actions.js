@@ -34,7 +34,7 @@ export async function sitDown({ seatId, qrToken, label }) {
   }
 }
 
-export async function goAway(sessionId, rules = { away_limit_minutes: 30 }) {
+export async function goAway(sessionId, rules = { away_limit_minutes: 60 }) {
   const ok = await confirmDialog({
     title: '暫離座位',
     message: `暫離期間座位仍保留給你。暫離上限為 ${rules.away_limit_minutes} 分鐘，超過後其他同學可以提出檢舉。`,
@@ -49,7 +49,7 @@ export async function goAway(sessionId, rules = { away_limit_minutes: 30 }) {
 export async function returnSeat(sessionId) {
   try {
     const res = await post(`/sessions/${sessionId}/return`);
-    toast(res.was_flagged ? '已於期限內回座，檢舉已解除，不會記違規' : '歡迎回座', 'success');
+    toast(res.reports_cleared ? '歡迎回座，館員處理前已回座，檢舉已解除，不會記違規' : '歡迎回座', 'success');
   } catch (e) { errorToast(e); }
   refresh();
 }
@@ -65,18 +65,19 @@ export async function leaveSeat(sessionId, label = '目前的座位') {
   refresh();
 }
 
-export async function reportSeat(sessionId, label, threshold = 2) {
+export async function reportSeat(sessionId, label) {
   const ok = await confirmDialog({
     title: '檢舉超時暫離',
-    message: `確定要檢舉 ${label} 嗎？需要 ${threshold} 位不同同學檢舉，座位才會進入待回座狀態。請確認座位上確實無人使用。`,
+    message: `確定要檢舉 ${label} 嗎？送出後會通知館內工作人員到場，收走物品並確認後才會釋出座位。請確認座位上確實無人使用。`,
     confirmLabel: '送出檢舉', danger: true,
+    extraHtml: `<label class="field">補充說明（選填，例如桌上留有哪些物品）
+      <textarea name="note" rows="2" maxlength="200" placeholder="例如：桌上有筆電和水壺，座位上沒有人"></textarea></label>`,
   });
   if (!ok) return;
   try {
-    const res = await post('/reports', { session_id: sessionId });
-    toast(res.flagged
-      ? `已達 ${res.report_count} 人檢舉，系統已通知使用者於 15 分鐘內回座`
-      : `檢舉成功，目前 ${res.report_count} / ${res.report_threshold} 人檢舉`, 'success', 5000);
+    const note = (ok.note || '').trim();
+    await post('/reports', { session_id: sessionId, ...(note ? { note } : {}) });
+    toast('檢舉成功，已通知館員到場處理；館員確認後座位就會釋出', 'success', 5000);
   } catch (e) { errorToast(e); }
   refresh();
 }

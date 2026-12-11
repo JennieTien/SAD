@@ -14,11 +14,11 @@ export async function mount(el, { reloadMe, navigate }) {
     <section class="login-wrap">
       <div class="login-hero">
         <h1>政大圖書館<br>座位共享與反佔位系統</h1>
-        <p>即時查看五間圖書館空位、登記入座、暫離計時，並透過雙人檢舉機制減少長時間佔位。</p>
+        <p>即時查看五間圖書館空位、登記入座、暫離計時，並透過檢舉與館員處理機制減少長時間佔位。</p>
         <ul class="hero-points">
           <li><span class="dot st-bg-available"></span>即時掌握各館空位</li>
-          <li><span class="dot st-bg-away"></span>暫離 30 分鐘內座位保留</li>
-          <li><span class="dot st-bg-flagged"></span>兩人檢舉後 15 分鐘回座期限</li>
+          <li><span class="dot st-bg-away"></span>暫離 1 小時內座位保留</li>
+          <li><span class="dot st-bg-reportable"></span>超時可檢舉，館員到場處理</li>
         </ul>
       </div>
       <div class="card login-card">
@@ -68,6 +68,7 @@ export async function mount(el, { reloadMe, navigate }) {
                 </button>`).join('')}
             </div>
           </div>` : ''}
+        <p class="small muted staff-entry">圖書館管理員請由 <a href="/staff/">管理員端</a> 登入處理檢舉案件。</p>
       </div>
     </section>`;
 

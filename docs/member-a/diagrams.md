@@ -56,21 +56,20 @@ erDiagram
         int session_id PK
         int user_id FK "部分唯一：status<>'ended'"
         int seat_id FK "部分唯一：status<>'ended'"
-        text status "occupied/away/flagged/ended"
+        text status "occupied/away/ended"
         text started_at
         text away_since
         int overdue_notified
-        text flagged_at
         text deadline
         text ended_at
-        text end_reason "leave/switch/auto_release/admin_release"
+        text end_reason "leave/switch/admin_release"
     }
     REPORT {
         int report_id PK
         int session_id FK "UK(session_id, reporter_id)"
         int reporter_id FK "觸發器：不得等於 session 使用者"
         text created_at
-        text status "pending/escalated/cleared/upheld/revoked/closed"
+        text status "pending/cleared/upheld/revoked/closed"
         int threshold_reached
         int reviewed_by FK
         text reviewed_at
@@ -120,7 +119,7 @@ erDiagram
 | `ux_session_active_user`：`seat_session(user_id) WHERE status <> 'ended'` | 部分唯一索引 | 一人一席 |
 | `ux_session_active_seat`：`seat_session(seat_id) WHERE status <> 'ended'` | 部分唯一索引 | 一座一人、併發入座只有一人成功 |
 | `CHECK ((status = 'ended') = (ended_at IS NOT NULL))` | CHECK | 釋出座位時 session 必須結束 |
-| `CHECK (status <> 'away' OR away_since IS NOT NULL)` 等 | CHECK | 暫離／待回座必有對應時間 |
+| `CHECK (status <> 'away' OR away_since IS NOT NULL)` 等 | CHECK | 暫離必有 `away_since` |
 | `trg_session_no_reopen` | 觸發器 | 已結束的 session 不可復活 |
 | `UNIQUE (session_id, reporter_id)` | 唯一限制 | 每人只能檢舉同一筆 session 一次 |
 | `trg_report_no_self_insert` / `_update` | 觸發器 | 不能檢舉自己 |
@@ -140,24 +139,20 @@ stateDiagram-v2
 
     state "Available 空位" as Available
     state "Occupied 使用中" as Occupied
-    state "Flagged 待回座" as Flagged
-    state "Away 暫離中" as Away {
-        state "保留中（未滿 30 分）" as Keep
-        state "可被檢舉（已滿 30 分）" as Reportable
+    state "Away 暫離" as Away {
+        state "暫離中（未滿 60 分）" as Keep
+        state "可檢舉（已滿 60 分）" as Reportable
         [*] --> Keep
-        Keep --> Reportable : 滿 30 分鐘<br/>排程通知使用者一次
-        Reportable --> Reportable : 第 1 位學生檢舉<br/>非本人、未重複
+        Keep --> Reportable : 滿 60 分鐘<br/>排程通知使用者一次
+        Reportable --> Reportable : 1 位學生檢舉<br/>通知館員到場（座位不變）
+        Reportable --> Reportable : 館員撤銷誤檢舉
     }
 
     Available --> Occupied : 入座 / QR 入座<br/>座位空著且使用者無其他座位<br/>或已確認換座
     Occupied --> Away : 暫離<br/>記錄 away_since
     Away --> Occupied : 返回座位<br/>本次檢舉改為 cleared
-    Away --> Flagged : 第 2 位不同學生檢舉<br/>deadline = now + 15 分鐘
-    Flagged --> Occupied : 15 分鐘內返回座位<br/>不記違規
-    Flagged --> Away : 館員撤銷誤檢舉<br/>有效檢舉少於 2
     Occupied --> Available : 離座 / 換座 / 館員釋出
-    Away --> Available : 離座 / 換座 / 館員釋出
-    Flagged --> Available : 離座 / 換座 / 館員釋出<br/>或超過 deadline 由排程釋出（違規 +1）
+    Away --> Available : 離座 / 換座 / 館員手動釋出<br/>或館員收走物品後確認檢舉（違規 +1）
 
     note right of Available
         「回到 Available」在資料庫中是
@@ -172,11 +167,10 @@ stateDiagram-v2
 |---|---|---|---|---|
 | Available | 入座 | 使用者為學生；座位啟用；使用者無其他座位，或 `confirm_switch=true` | Occupied | 若換座：原 session 以 `switch` 結束；寫入 `sit` 紀錄 |
 | Occupied | 暫離 | 本人 | Away | `away_since = now` |
-| Away | 回座 | 本人 | Occupied | 清除 `away_since`；pending 檢舉 → cleared |
-| Away（≥30 分） | 檢舉 | 非本人、未檢舉過、學生 | Away（1 人）／Flagged（2 人） | 達門檻：`flagged_at`、`deadline`、通知 |
-| Flagged | 回座 | 本人且 `now < deadline` | Occupied | escalated 檢舉 → cleared |
-| Flagged | 排程 | `now ≥ deadline` | Available（ended） | `auto_release`、新增 violation、通知 |
-| Flagged | 館員撤銷 | 撤銷後有效檢舉 < 2 | Away | 清除 deadline、通知 |
+| Away | 回座 | 本人（館員確認前） | Occupied | 清除 `away_since`；pending 檢舉 → cleared |
+| Away（≥60 分，可檢舉） | 檢舉 | 非本人、未檢舉過、學生、尚無 pending 檢舉 | Away（不變） | 新增 pending 檢舉；通知所有館員與使用者 |
+| Away（有 pending 檢舉） | 館員確認檢舉 | 館員已收走物品 | Available（ended） | `admin_release`、檢舉 → upheld、新增 violation、通知使用者與檢舉人 |
+| Away（有 pending 檢舉） | 館員撤銷 | 館員 | Away（不變） | 檢舉 → revoked、通知使用者 |
 | 任何使用中狀態 | 離座／館員釋出 | 本人／館員 | Available（ended） | 未結檢舉 → closed |
 
 ---

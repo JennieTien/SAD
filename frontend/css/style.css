@@ -31,9 +31,9 @@
   --st-away: #e0b020;
   --st-away-bg: #fdf5dc;
   --st-away-ink: #7c5d00;
-  --st-flagged: #ef7d22;
-  --st-flagged-bg: #fdeedf;
-  --st-flagged-ink: #9a4705;
+  --st-reportable: #ef7d22;
+  --st-reportable-bg: #fdeedf;
+  --st-reportable-ink: #9a4705;
 
   /* 提示色調 */
   --tone-good: #17663a;     --tone-good-bg: #e5f5ec;
@@ -64,7 +64,7 @@
     --st-available: #3fb871; --st-available-bg: #173826; --st-available-ink: #8fe0b0;
     --st-occupied: #c94646; --st-occupied-bg: #3d1f22; --st-occupied-ink: #f4a3a3;
     --st-away: #e6be3a; --st-away-bg: #3a3116; --st-away-ink: #f2d98a;
-    --st-flagged: #f18a3a; --st-flagged-bg: #40271a; --st-flagged-ink: #f7bb8c;
+    --st-reportable: #f18a3a; --st-reportable-bg: #40271a; --st-reportable-ink: #f7bb8c;
     --tone-good: #8fe0b0; --tone-good-bg: #173826; --tone-warn: #f2d98a; --tone-warn-bg: #3a3116;
     --tone-serious: #f7bb8c; --tone-serious-bg: #40271a; --tone-critical: #f4a3a3; --tone-critical-bg: #3d1f22;
     --tone-info: #a9cbee; --tone-info-bg: #1f3247; --tone-neutral: #a9b4c1; --tone-neutral-bg: #262f3b;
@@ -81,7 +81,7 @@
   --st-available: #3fb871; --st-available-bg: #173826; --st-available-ink: #8fe0b0;
   --st-occupied: #c94646; --st-occupied-bg: #3d1f22; --st-occupied-ink: #f4a3a3;
   --st-away: #e6be3a; --st-away-bg: #3a3116; --st-away-ink: #f2d98a;
-  --st-flagged: #f18a3a; --st-flagged-bg: #40271a; --st-flagged-ink: #f7bb8c;
+  --st-reportable: #f18a3a; --st-reportable-bg: #40271a; --st-reportable-ink: #f7bb8c;
   --tone-good: #8fe0b0; --tone-good-bg: #173826; --tone-warn: #f2d98a; --tone-warn-bg: #3a3116;
   --tone-serious: #f7bb8c; --tone-serious-bg: #40271a; --tone-critical: #f4a3a3; --tone-critical-bg: #3d1f22;
   --tone-info: #a9cbee; --tone-info-bg: #1f3247; --tone-neutral: #a9b4c1; --tone-neutral-bg: #262f3b;
@@ -203,7 +203,7 @@ a:hover { color: var(--primary-hover); }
 .badge.st-available { background: var(--st-available-bg); color: var(--st-available-ink); }
 .badge.st-occupied { background: var(--st-occupied-bg); color: var(--st-occupied-ink); }
 .badge.st-away { background: var(--st-away-bg); color: var(--st-away-ink); }
-.badge.st-flagged { background: var(--st-flagged-bg); color: var(--st-flagged-ink); }
+.badge.st-reportable { background: var(--st-reportable-bg); color: var(--st-reportable-ink); }
 .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: .78rem; font-weight: 600; white-space: nowrap; }
 .tone-good { background: var(--tone-good-bg); color: var(--tone-good); }
 .tone-warn { background: var(--tone-warn-bg); color: var(--tone-warn); }
@@ -215,7 +215,7 @@ a:hover { color: var(--primary-hover); }
 .st-bg-available { background: var(--st-available); }
 .st-bg-occupied { background: var(--st-occupied); }
 .st-bg-away { background: var(--st-away); }
-.st-bg-flagged { background: var(--st-flagged); }
+.st-bg-reportable { background: var(--st-reportable); }
 .dot-mine { background: var(--surface); box-shadow: inset 0 0 0 3px var(--primary); }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .85rem; color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: 8px; }
@@ -265,7 +265,7 @@ a:hover { color: var(--primary-hover); }
 .myseat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .myseat-head .card-title { margin: 0; }
 .myseat-empty { font-weight: 600; font-size: 1.05rem; }
-.myseat-flagged { border-color: var(--st-flagged); box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-flagged) 30%, transparent); }
+.myseat-reportable { border-color: var(--st-reportable); box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-reportable) 30%, transparent); }
 .myseat-away { border-color: color-mix(in srgb, var(--st-away) 70%, var(--border)); }
 .seat-no-big { font-size: 1.6rem; font-weight: 800; }
 .timer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 12px; padding: 12px; border-radius: var(--radius-sm); }
@@ -274,7 +274,7 @@ a:hover { color: var(--primary-hover); }
 .timer .countdown.inline { font-size: inherit; font-weight: 600; }
 .timer small { width: 100%; color: inherit; opacity: .85; }
 .timer-away { background: var(--st-away-bg); color: var(--st-away-ink); }
-.timer-over, .timer-flagged { background: var(--st-flagged-bg); color: var(--st-flagged-ink); }
+.timer-over { background: var(--st-reportable-bg); color: var(--st-reportable-ink); }
 
 /* ---------------------------------------------------------------- library page */
 .lib-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin: 4px 0 14px; scrollbar-width: thin; }
@@ -301,8 +301,7 @@ a:hover { color: var(--primary-hover); }
 .seat.st-available { background: var(--st-available-bg); color: var(--st-available-ink); border-color: var(--st-available); }
 .seat.st-occupied { background: var(--st-occupied); color: #fff; border-color: var(--st-occupied); }
 .seat.st-away { background: var(--st-away); color: #2b2100; border-color: var(--st-away); border-style: dashed; border-color: #8a6a00; }
-.seat.st-away.overdue { box-shadow: inset 0 0 0 2px var(--st-occupied); }
-.seat.st-flagged { background: var(--st-flagged); color: #2a1300; border-color: #8a3c00; border-style: double; border-width: 4px; }
+.seat.st-reportable { background: var(--st-reportable); color: #2a1300; border-color: #8a3c00; border-style: double; border-width: 4px; }
 .seat.mine { outline: 3px solid var(--primary); outline-offset: 2px; }
 .seat.dim { background: var(--surface-3); color: var(--text-2); border: 2px dotted var(--border-strong); box-shadow: none; }
 .seat.dim .seat-flag, .seat.dim .seat-me { opacity: .6; }
@@ -336,7 +335,7 @@ textarea { width: 100%; resize: vertical; }
 .tl-item:last-child { border-bottom: 0; }
 .tl-dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 6px; flex: none; background: currentColor; }
 .tl-dot.tone-good { color: var(--st-available); } .tl-dot.tone-warn { color: var(--st-away); }
-.tl-dot.tone-serious { color: var(--st-flagged); } .tl-dot.tone-critical { color: var(--st-occupied); }
+.tl-dot.tone-serious { color: var(--st-reportable); } .tl-dot.tone-critical { color: var(--st-occupied); }
 .tl-dot.tone-info { color: var(--primary); } .tl-dot.tone-neutral { color: var(--text-3); }
 .tl-body { flex: 1; min-width: 0; }
 .tl-top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -346,7 +345,7 @@ textarea { width: 100%; resize: vertical; }
 .notif-list { list-style: none; margin: 0; padding: 0; }
 .notif { padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); margin-bottom: 8px; }
 .notif.unread { background: var(--tone-info-bg); border-color: color-mix(in srgb, var(--tone-info) 25%, transparent); }
-.notif.unread.notif-flagged, .notif.unread.notif-auto_release { background: var(--tone-critical-bg); }
+.notif.unread.notif-reported, .notif.unread.notif-admin_release { background: var(--tone-critical-bg); }
 .notif-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .notif-top time { font-size: .8rem; color: var(--text-3); }
 .notif p { margin: 4px 0 6px; font-size: .92rem; }
@@ -518,14 +517,13 @@ main:focus { outline: none; }
 
 /* ---------------------------------------------------------------- 座位配色（平面圖、列表、圖例共用）
    低飽和度、帶一點灰的色調：空位是沉穩的鼠尾草綠（唯一的實心深色，最容易找到），
-   使用中是退到背景的冷灰；暫離中淡黃（暖色，和冷灰一眼可分）、可檢舉（暫離超時）低飽和深黃、待回座赭紅。
-   除了顏色，邊框樣式也不同（實線／虛線／雙線），色弱也分得出來。 */
+   使用中是退到背景的冷灰；暫離中淡黃（暖色，和冷灰一眼可分）、可檢舉（暫離超時）低飽和深黃。
+   除了顏色，邊框樣式也不同（實線／虛線），色弱也分得出來。 */
 :root {
   --seat-free: #4a7f63; --seat-free-line: #3a6650; --seat-free-ink: #ffffff;   /* 白字對比 4.7:1 */
   --seat-used: #e2e5e9; --seat-used-line: #b8bec7; --seat-used-ink: #56606c;
   --seat-away: #f6e3a6; --seat-away-line: #b8953a; --seat-away-ink: #5a4710;
   --seat-report: #b99b52; --seat-report-line: #8c7438; --seat-report-ink: #2b230d;
-  --seat-flag: #c99a86; --seat-flag-line: #95634f; --seat-flag-ink: #2e1a12;
   --seat-dim: #f1f0ee; --seat-dim-line: #d3d0cc; --seat-dim-ink: #6b6763;
   --seat-shadow: 0 1px 2px rgba(40, 52, 45, .18);
 }
@@ -534,7 +532,6 @@ main:focus { outline: none; }
   --seat-used: #353b43; --seat-used-line: #58616c; --seat-used-ink: #c3cad3;
   --seat-away: #4d4224; --seat-away-line: #d1b25c; --seat-away-ink: #f3e2a8;
   --seat-report: #b49a58; --seat-report-line: #d4bd80; --seat-report-ink: #1e1807;
-  --seat-flag: #b98a77; --seat-flag-line: #dcae9b; --seat-flag-ink: #22130c;
   --seat-dim: #262c33; --seat-dim-line: #434b55; --seat-dim-ink: #8f98a3;
   --seat-shadow: none;
 }
@@ -544,7 +541,6 @@ main:focus { outline: none; }
     --seat-used: #353b43; --seat-used-line: #58616c; --seat-used-ink: #c3cad3;
     --seat-away: #4d4224; --seat-away-line: #d1b25c; --seat-away-ink: #f3e2a8;
     --seat-report: #b49a58; --seat-report-line: #d4bd80; --seat-report-ink: #1e1807;
-    --seat-flag: #b98a77; --seat-flag-line: #dcae9b; --seat-flag-ink: #22130c;
     --seat-dim: #262c33; --seat-dim-line: #434b55; --seat-dim-ink: #8f98a3;
     --seat-shadow: none;
   }
@@ -553,16 +549,14 @@ main:focus { outline: none; }
 .st-bg-available { background: var(--seat-free); }
 .st-bg-occupied { background: var(--seat-used); box-shadow: inset 0 0 0 1.5px var(--seat-used-line); }
 .st-bg-away { background: var(--seat-away); box-shadow: inset 0 0 0 1.5px var(--seat-away-line); }
-.st-bg-report { background: var(--seat-report); }
-.st-bg-flagged { background: var(--seat-flag); }
+.st-bg-reportable { background: var(--seat-report); }
 /* 列表（方格圖）用同一套顏色 */
 .seat.st-available { background: var(--seat-free); color: var(--seat-free-ink); border-color: var(--seat-free-line); }
 .seat.st-occupied { background: var(--seat-used); color: var(--seat-used-ink); border-color: var(--seat-used-line); }
 .seat.st-away { background: var(--seat-away); color: var(--seat-away-ink); border-color: var(--seat-away-line); border-style: dashed; }
-.seat.st-away.overdue { background: var(--seat-report); color: var(--seat-report-ink); border-color: var(--seat-report-line); border-style: solid; box-shadow: none; }
-.seat.st-flagged { background: var(--seat-flag); color: var(--seat-flag-ink); border-color: var(--seat-flag-line); }
-/* 篩選時淡化：要蓋過「可檢舉」(.st-away.overdue) 等更具體的狀態色 */
-.seat.dim, .seat.dim.overdue { background: var(--surface-3); color: var(--text-2); border: 2px dotted var(--border-strong); box-shadow: none; }
+.seat.st-reportable { background: var(--seat-report); color: var(--seat-report-ink); border-color: var(--seat-report-line); border-style: solid; border-width: 2px; box-shadow: none; }
+/* 篩選時淡化：要蓋過各狀態色 */
+.seat.dim, .seat.dim.st-reportable { background: var(--surface-3); color: var(--text-2); border: 2px dotted var(--border-strong); box-shadow: none; }
 
 /* 座位標記：分區圖上每個標記一樣大（30px × 縮放比例） */
 .pseat {
@@ -578,15 +572,17 @@ main:focus { outline: none; }
 .pseat.st-available { background: var(--seat-free); color: var(--seat-free-ink); border-color: var(--seat-free-line); box-shadow: var(--seat-shadow); }
 .pseat.st-occupied { background: var(--seat-used); color: var(--seat-used-ink); border-color: var(--seat-used-line); }
 .pseat.st-away { background: var(--seat-away); color: var(--seat-away-ink); border-color: var(--seat-away-line); border-style: dashed; }
-.pseat.st-away.overdue { background: var(--seat-report); color: var(--seat-report-ink); border-color: var(--seat-report-line); border-style: solid; box-shadow: var(--seat-shadow); }
-.pseat.st-flagged { background: var(--seat-flag); color: var(--seat-flag-ink); border-color: var(--seat-flag-line); border-style: double; border-width: 3px; }
+.pseat.st-reportable { background: var(--seat-report); color: var(--seat-report-ink); border-color: var(--seat-report-line); border-style: solid; box-shadow: var(--seat-shadow); }
+/* 已通報館員：右上角紅色驚嘆號 */
+.pseat.reported::before { content: "!"; position: absolute; top: -.55em; right: -.55em; width: 1.25em; height: 1.25em; display: grid; place-items: center;
+  border-radius: 50%; background: var(--tone-critical); color: #fff; font-size: calc(var(--z) * 10px); font-weight: 800; letter-spacing: 0; }
+.pseat.dim.reported::before { opacity: .5; }
 .pseat.mine { outline: 2.5px solid var(--primary); outline-offset: 2px; z-index: 2; }
 .pseat.mine::after { content: "我"; position: absolute; top: -1.7em; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--on-primary); font-size: 10px; padding: 1px 5px; border-radius: 999px; white-space: nowrap; letter-spacing: 0; }
-.pseat.dim, .pseat.dim.overdue, .plan:not(.show-no) .pseat.dim { background: var(--seat-dim); color: var(--seat-dim-ink); border: 1px dotted var(--seat-dim-line); box-shadow: none; }
+.pseat.dim, .pseat.dim.st-reportable, .plan:not(.show-no) .pseat.dim { background: var(--seat-dim); color: var(--seat-dim-ink); border: 1px dotted var(--seat-dim-line); box-shadow: none; }
 .pseat.found { animation: seat-found 0.6s ease-in-out 3; z-index: 5; }
-/* 縮小檢視（不顯示編號）時：邊框改細、待回座改實線，避免變成一圈圈的雜訊 */
+/* 縮小檢視（不顯示編號）時：邊框改細，避免變成一圈圈的雜訊 */
 .plan:not(.show-no) .pseat { border-width: 1px; }
-.plan:not(.show-no) .pseat.st-flagged { border-style: solid; border-width: 1.5px; }
 
 /* ---------------------------------------------------------------- 簡易示意圖（平面圖重繪）
    底圖用暖灰淡色：書架、桌子、房間都退到背景，讓座位成為畫面重點 */
@@ -668,8 +664,7 @@ main:focus { outline: none; }
 .ov-seat { fill: var(--seat-used-line); }
 .ov-seat.ov-available { fill: var(--seat-free); }
 .ov-seat.ov-away { fill: var(--seat-away-line); }
-.ov-seat.ov-report { fill: var(--seat-report); }
-.ov-seat.ov-flagged { fill: var(--seat-flag); }
+.ov-seat.ov-reportable { fill: var(--seat-report); }
 .ov-region polygon { fill: var(--sec); fill-opacity: .08; stroke: var(--sec); stroke-width: 5; stroke-linejoin: round; cursor: pointer; transition: fill-opacity .15s; }
 .ov-region:hover polygon, .ov-region:focus-visible polygon { fill-opacity: .24; }
 .ov-region:focus-visible { outline: none; }
@@ -829,3 +824,55 @@ main:focus { outline: none; }
 .chat-form { display: flex; gap: 8px; align-items: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); }
 .chat-form textarea { flex: 1; min-height: 42px; max-height: 140px; resize: none; }
 .chat-readonly { padding: 12px 16px; border-top: 1px solid var(--border); margin: 0; }
+
+/* ---------------------------------------------------------------- 圖書館管理員端（/staff/） */
+.banner-good { background: var(--tone-good-bg); color: var(--tone-good); border-color: color-mix(in srgb, var(--tone-good) 25%, transparent); }
+.banner-good strong, .banner-info strong { display: block; width: 100%; }
+.staff-brand { display: inline-flex; align-items: center; gap: 8px; }
+.staff-tag { background: var(--accent); color: #2b2100; font-size: .75rem; padding: 2px 8px; border-radius: 999px; }
+.staff-who { display: none; }
+@media (min-width: 640px) { .staff-who { display: inline; } }
+.staff-container { max-width: 1040px; }
+.staff-login { max-width: 420px; margin: 24px auto 0; }
+.staff-login h1 { font-size: 1.5rem; }
+.staff-login-foot { margin: 14px 0 0; }
+.staff-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.staff-stat { font: inherit; text-align: left; cursor: pointer; color: var(--text); }
+.staff-stat:hover { border-color: var(--border-strong); }
+.staff-stat.has-pending { border: 2px solid var(--tone-critical); background: var(--tone-critical-bg); }
+.staff-stat.has-pending .stat-value { color: var(--tone-critical); }
+.staff-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.staff-dot.tone-critical { background: var(--st-occupied); } .staff-dot.tone-warn { background: var(--st-away); }
+.staff-dot.tone-good { background: var(--st-available); }
+.has-pending .staff-dot { animation: staff-pulse 1.6s ease-in-out infinite; }
+@keyframes staff-pulse { 50% { opacity: .35; } }
+.staff-filters { margin-bottom: 14px; }
+.pill-lg { font-size: .95rem; padding: 4px 14px; }
+.case-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: 1fr; }
+@media (min-width: 760px) { .case-list { grid-template-columns: 1fr 1fr; } }
+.case-card { background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--text-3); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
+.case-card.case-pending { border-left-color: var(--st-occupied); background: color-mix(in srgb, var(--tone-critical-bg) 45%, var(--surface)); }
+.case-card.case-processing { border-left-color: var(--st-away); }
+.case-card.case-released { border-left-color: var(--st-available); }
+.case-card.case-ended { opacity: .8; }
+.case-link { display: block; padding: 14px 16px; color: inherit; text-decoration: none; }
+.case-link:hover .case-seat strong { text-decoration: underline; }
+.case-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.case-seat { font-size: 1.1rem; font-weight: 600; margin: 8px 0 2px; }
+.case-place { margin: 0 0 8px; }
+.case-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+.case-meta dt { font-size: .75rem; color: var(--text-2); }
+.case-meta dd { margin: 0; font-weight: 600; font-size: .92rem; }
+.case-note { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 10px 0 0; font-size: .9rem; overflow-wrap: anywhere; }
+.back-link { display: inline-block; margin: 4px 0 6px; }
+.staff-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.staff-actions .btn { width: 100%; white-space: normal; }
+.staff-release { min-height: 60px; font-size: 1.1rem; box-shadow: 0 4px 14px color-mix(in srgb, var(--st-occupied) 35%, transparent); }
+@media (max-width: 639px) {
+  /* 手機：操作按鈕固定在畫面底部，現場單手即可操作 */
+  .staff-app .staff-container { padding-bottom: 170px; }
+  .staff-actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -6px 18px rgba(16, 24, 40, .08); }
+}
+@media (min-width: 640px) { .staff-actions { flex-direction: row-reverse; } .staff-actions .btn { width: auto; flex: 1 1 0; } .staff-release { flex: 2 1 0 !important; } }
+.staff-entry { margin: 16px 0 0; text-align: center; }

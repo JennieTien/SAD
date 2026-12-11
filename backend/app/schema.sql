@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS seat (
     seat_no     TEXT    NOT NULL,
     qr_token    TEXT    NOT NULL UNIQUE,
     zone        TEXT,                              -- 區域名稱（示範用）
+    floor       TEXT,                              -- 樓層（可空白；由座位 CSV 匯入）
     pos_row     INTEGER NOT NULL,                  -- 示範座位圖位置
     pos_col     INTEGER NOT NULL,
     is_active   INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
@@ -49,7 +50,9 @@ CREATE TABLE IF NOT EXISTS auth_token (
     token_hash  TEXT    PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(user_id),
     created_at  TEXT    NOT NULL,
-    expires_at  TEXT    NOT NULL
+    expires_at  TEXT    NOT NULL,
+    -- user：學生端／館員後台；staff：圖書館管理員端（共用帳號），兩種權杖互不通用
+    scope       TEXT    NOT NULL DEFAULT 'user' CHECK (scope IN ('user', 'staff'))
 );
 
 -- 政大信箱驗證碼登入 -------------------------------------------------------
@@ -75,18 +78,16 @@ CREATE TABLE IF NOT EXISTS seat_session (
     session_id        INTEGER PRIMARY KEY,
     user_id           INTEGER NOT NULL REFERENCES users(user_id),
     seat_id           INTEGER NOT NULL REFERENCES seat(seat_id),
-    status            TEXT    NOT NULL CHECK (status IN ('occupied', 'away', 'flagged', 'ended')),
+    -- away 且 away_since 超過 AWAY_LIMIT_MINUTES = 可檢舉（由後端計算，不另存狀態）
+    status            TEXT    NOT NULL CHECK (status IN ('occupied', 'away', 'ended')),
     started_at        TEXT    NOT NULL,
     away_since        TEXT,
     overdue_notified  INTEGER NOT NULL DEFAULT 0 CHECK (overdue_notified IN (0, 1)),
-    flagged_at        TEXT,
-    deadline          TEXT,
     ended_at          TEXT,
-    end_reason        TEXT CHECK (end_reason IS NULL OR end_reason IN ('leave', 'switch', 'auto_release', 'admin_release')),
+    end_reason        TEXT CHECK (end_reason IS NULL OR end_reason IN ('leave', 'switch', 'admin_release')),
     -- 釋出座位時 session 必須結束（ended ⇔ ended_at 有值）
     CHECK ((status = 'ended') = (ended_at IS NOT NULL)),
-    CHECK (status <> 'away'    OR away_since IS NOT NULL),
-    CHECK (status <> 'flagged' OR (away_since IS NOT NULL AND flagged_at IS NOT NULL AND deadline IS NOT NULL))
+    CHECK (status <> 'away' OR away_since IS NOT NULL)
 );
 -- 規則 1：同一使用者只能有一筆有效座位紀錄（部分唯一索引）
 CREATE UNIQUE INDEX IF NOT EXISTS ux_session_active_user ON seat_session(user_id) WHERE status <> 'ended';
@@ -105,24 +106,28 @@ END;
 
 -- 10.5 REPORT ----------------------------------------------------------
 -- status:
---   pending   已提出，尚未達雙人門檻
---   escalated 已達門檻，座位進入待回座（Flagged）
---   cleared   使用者在期限內回座，檢舉解除
---   upheld    逾時未回座，系統釋出並記違規
+--   pending   已提出並通知館員，等待館員到場處理（座位仍為暫離／可檢舉）
+--   cleared   館員確認前使用者已回座，檢舉解除
+--   upheld    館員收走物品並確認，座位釋出並記違規
 --   revoked   館員撤銷（誤檢舉）
 --   closed    使用者主動離座／換座／館員釋出，檢舉自然結束
+-- 管理員端的案件狀態由此推導：pending 且未開始處理 = 待處理；pending 且已開始處理 = 處理中；
+-- upheld = 已釋出。紀錄一律保留、不刪除。
 CREATE TABLE IF NOT EXISTS report (
     report_id          INTEGER PRIMARY KEY,
     session_id         INTEGER NOT NULL REFERENCES seat_session(session_id),
     reporter_id        INTEGER NOT NULL REFERENCES users(user_id),
     created_at         TEXT    NOT NULL,
     status             TEXT    NOT NULL DEFAULT 'pending'
-                       CHECK (status IN ('pending', 'escalated', 'cleared', 'upheld', 'revoked', 'closed')),
-    threshold_reached  INTEGER NOT NULL DEFAULT 0 CHECK (threshold_reached IN (0, 1)),
+                       CHECK (status IN ('pending', 'cleared', 'upheld', 'revoked', 'closed')),
     reviewed_by        INTEGER REFERENCES users(user_id),
     reviewed_at        TEXT,
     review_action      TEXT CHECK (review_action IS NULL OR review_action IN ('confirm', 'revoke')),
     review_note        TEXT,
+    reporter_note      TEXT,                       -- 檢舉者的補充說明（選填）
+    processing_started_at TEXT,                    -- 管理員按下「開始處理」的時間
+    processing_by      INTEGER REFERENCES users(user_id),
+    released_at        TEXT,                       -- 館員確認並釋出座位的時間（只會寫入一次）
     -- 規則 3：同一使用者不能重複檢舉同一筆 session
     UNIQUE (session_id, reporter_id)
 );
@@ -141,6 +146,14 @@ BEFORE UPDATE OF reporter_id, session_id ON report
 FOR EACH ROW WHEN NEW.reporter_id = (SELECT user_id FROM seat_session WHERE session_id = NEW.session_id)
 BEGIN
     SELECT RAISE(ABORT, 'SELF_REPORT');
+END;
+
+-- 釋出時間一經寫入就不可再改（避免重複釋出覆蓋紀錄）
+CREATE TRIGGER IF NOT EXISTS trg_report_release_once
+BEFORE UPDATE OF released_at ON report
+FOR EACH ROW WHEN OLD.released_at IS NOT NULL AND NEW.released_at IS NOT OLD.released_at
+BEGIN
+    SELECT RAISE(ABORT, 'ALREADY_RELEASED');
 END;
 
 -- 10.6 VIOLATION -------------------------------------------------------
@@ -216,10 +229,14 @@ CREATE TABLE IF NOT EXISTS discussion_room (
     library_id   INTEGER NOT NULL REFERENCES library(library_id),
     room_no      TEXT    NOT NULL,                 -- 討論室編號，例如 DX-02
     room_name    TEXT    NOT NULL,
-    capacity     INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 30),
+    capacity     INTEGER NOT NULL CHECK (capacity BETWEEN 2 AND 30),   -- 借用人數上限
+    -- 最低報到人數：依「國立政治大學圖書館討論空間借用要點」（111.10.21 修訂）第二點，
+    -- 預約時須登記此人數的借用者、報到時未滿此人數視同放棄；揪團的最低成團人數不得少於此值。
+    min_people   INTEGER NOT NULL DEFAULT 3 CHECK (min_people >= 1),
     description  TEXT,
     is_active    INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-    UNIQUE (library_id, room_no)
+    UNIQUE (library_id, room_no),
+    CHECK (min_people <= capacity)
 );
 CREATE INDEX IF NOT EXISTS ix_room_library ON discussion_room(library_id);
 
@@ -312,6 +329,14 @@ BEGIN
     SELECT RAISE(ABORT, 'ROOM_LIBRARY_MISMATCH');
 END;
 
+-- 最低成團人數不得少於討論室的最低報到人數（學校規定），否則成團後也無法完成預約與報到
+CREATE TRIGGER IF NOT EXISTS trg_group_room_min_people
+BEFORE INSERT ON group_invitation
+FOR EACH ROW WHEN NEW.min_members < (SELECT min_people FROM discussion_room WHERE room_id = NEW.room_id)
+BEGIN
+    SELECT RAISE(ABORT, 'ROOM_MIN_PEOPLE');
+END;
+
 -- 同一討論室、同一天、重疊時段：不能同時有兩個進行中的揪團，也不能和有效預約重疊
 CREATE TRIGGER IF NOT EXISTS trg_group_room_conflict
 BEFORE INSERT ON group_invitation
@@ -381,11 +406,11 @@ BEGIN
     SELECT RAISE(ABORT, 'GROUP_FULL');
 END;
 
--- 已取消／未成團的揪團不能再加入
+-- 只有招募中的揪團可以加入：已成團（成團即停止招募）、未成團、已取消都不能再加入
 CREATE TRIGGER IF NOT EXISTS trg_member_group_open
 BEFORE INSERT ON group_member
 FOR EACH ROW WHEN NEW.member_status = 'joined'
-    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) NOT IN ('recruiting', 'formed')
+    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) <> 'recruiting'
 BEGIN
     SELECT RAISE(ABORT, 'GROUP_CLOSED');
 END;
@@ -393,7 +418,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_member_group_open_rejoin
 BEFORE UPDATE OF member_status ON group_member
 FOR EACH ROW WHEN NEW.member_status = 'joined' AND OLD.member_status <> 'joined'
-    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) NOT IN ('recruiting', 'formed')
+    AND (SELECT status FROM group_invitation WHERE group_id = NEW.group_id) <> 'recruiting'
 BEGIN
     SELECT RAISE(ABORT, 'GROUP_CLOSED');
 END;

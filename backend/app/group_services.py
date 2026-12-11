@@ -22,6 +22,9 @@ ACTIVE_GROUP = ("recruiting", "formed")
 ACTIVE_BOOKING = ("pending", "confirmed")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
+NO_ROOM_MESSAGE = ("此時段沒有符合人數規定的空閒討論室（容量需容納最高人數，且最低報到人數不能多於最低成團人數），"
+                   "請調整時間、人數或圖書館")
+
 MOCK_NOTICE = ("目前顯示的討論室與預約狀況為「測試資料」，尚未串接政大討論室預約系統，"
                "不代表即時真實的預約資訊。")
 
@@ -146,7 +149,7 @@ def member_count(conn, group_id) -> int:
 
 GROUP_SELECT = """
     SELECT g.*, u.name AS organizer_name, l.name AS library_name,
-           r.room_no, r.room_name, r.capacity,
+           r.room_no, r.room_name, r.capacity, r.min_people,
            (SELECT COUNT(*) FROM group_member m WHERE m.group_id = g.group_id AND m.member_status = 'joined')
                AS member_count,
            b.booking_id, b.booking_status, b.status_note AS booking_note, b.external_ref,
@@ -186,7 +189,8 @@ def describe_group(row, viewer, now) -> dict:
     ended = now_iso >= row["ends_at"]
     deadline_passed = now_iso >= row["recruitment_deadline"]
     full = count >= row["max_members"]
-    recruitment_open = status in ACTIVE_GROUP and not deadline_passed and not full and not started
+    # 成團即停止招募：只有「招募中」的揪團可以加入
+    recruitment_open = status == "recruiting" and not deadline_passed and not full and not started
 
     if status == "cancelled":
         label, tone = "已取消", "neutral"
@@ -198,12 +202,8 @@ def describe_group(row, viewer, now) -> dict:
         label, tone = "活動已結束", "neutral"
     elif started:
         label, tone = "活動進行中", "good"
-    elif full:
-        label, tone = "已成團・已額滿", "good"
-    elif deadline_passed:
-        label, tone = "已成團・招募截止", "good"
     else:
-        label, tone = "已成團・仍可加入", "good"
+        label, tone = "已成團", "good"
 
     venue_code, venue_label, venue_tone = VENUE.get(row["booking_status"], VENUE[None])
     if status == "failed":
@@ -218,6 +218,8 @@ def describe_group(row, viewer, now) -> dict:
         join_block = "此揪團已取消"
     elif status == "failed":
         join_block = "此揪團未成團，已停止招募"
+    elif status == "formed":
+        join_block = "此揪團已成團，已停止招募"
     elif deadline_passed or started:
         join_block = "招募已截止"
     elif full:
@@ -230,7 +232,7 @@ def describe_group(row, viewer, now) -> dict:
         "library_id": row["library_id"],
         "library_name": row["library_name"],
         "room": {"room_id": row["room_id"], "room_no": row["room_no"], "room_name": row["room_name"],
-                 "capacity": row["capacity"]},
+                 "capacity": row["capacity"], "min_people": row["min_people"]},
         "activity_date": row["activity_date"],
         "start_time": row["start_time"],
         "end_time": row["end_time"],
@@ -390,6 +392,7 @@ def list_rooms(conn, viewer, *, library_id=None, date_str=None, start=None, end=
         items.append({
             "room_id": r["room_id"], "library_id": r["library_id"], "library_name": r["library_name"],
             "room_no": r["room_no"], "room_name": r["room_name"], "capacity": r["capacity"],
+            "min_people": r["min_people"],
             "description": r["description"],
             "date": d.isoformat(),
             "free_ranges": free,
@@ -405,27 +408,29 @@ def list_rooms(conn, viewer, *, library_id=None, date_str=None, start=None, end=
             "open_time": config.ROOM_OPEN_TIME, "close_time": config.ROOM_CLOSE_TIME, "rooms": items}
 
 
-def _pick_room(conn, library_id, date_str, start, end, max_members):
+def _pick_room(conn, library_id, date_str, start, end, max_members, min_members=None):
+    """容量 >= 最高人數；有給最低成團人數時，討論室的最低報到人數也必須 <= 最低成團人數。"""
     rooms = conn.execute(
         "SELECT * FROM discussion_room WHERE library_id = ? AND is_active = 1 AND capacity >= ? "
-        "ORDER BY capacity, room_no", (library_id, max_members)).fetchall()
+        "AND min_people <= ? ORDER BY capacity, min_people, room_no",
+        (library_id, max_members, min_members if min_members is not None else max_members)).fetchall()
     for r in rooms:
         if room_is_free(conn, r["room_id"], date_str, start, end):
             return r
     return None
 
 
-def recommend_room(conn, *, library_id, date_str, start, end, max_members) -> dict:
+def recommend_room(conn, *, library_id, date_str, start, end, max_members, min_members=None) -> dict:
     now = clock.now()
     d = parse_date(date_str, now)
     check_window(d, now)
     check_slot(start, end)
-    r = _pick_room(conn, library_id, d.isoformat(), start, end, max_members)
+    r = _pick_room(conn, library_id, d.isoformat(), start, end, max_members, min_members)
     if not r:
-        return {"room": None, "message": "此時段沒有容量足夠的空閒討論室，請調整時間、人數或圖書館"}
+        return {"room": None, "message": NO_ROOM_MESSAGE}
     return {"room": {"room_id": r["room_id"], "room_no": r["room_no"], "room_name": r["room_name"],
-                     "capacity": r["capacity"]},
-            "message": f"推薦 {r['room_name']}（{r['room_no']}，可容納 {r['capacity']} 人）"}
+                     "capacity": r["capacity"], "min_people": r["min_people"]},
+            "message": f"推薦 {r['room_name']}（{r['room_no']}，{r['min_people']}～{r['capacity']} 人）"}
 
 
 # ---------------------------------------------------------------------------
@@ -512,6 +517,11 @@ def _schedule_conflict(conn, user_id, date_str, start, end, exclude_group=None):
         (user_id, date_str, end, start, exclude_group)).fetchone()
 
 
+def _min_people_message(room) -> str:
+    return (f"依圖書館討論空間借用規定，{room['room_name']}（{room['room_no']}）須 {room['min_people']}～"
+            f"{room['capacity']} 人使用，最低成團人數不能少於 {room['min_people']} 人")
+
+
 def create_group(conn, user, data: dict) -> dict:
     _require_student(user)
     now = clock.now()
@@ -571,12 +581,14 @@ def create_group(conn, user, data: dict) -> dict:
             if room["capacity"] < max_m:
                 raise ApiError(422, "ROOM_TOO_SMALL",
                                f"{room['room_name']}最多容納 {room['capacity']} 人，請降低最高參與人數或改選其他討論室")
+            if min_m < room["min_people"]:
+                raise ApiError(422, "ROOM_MIN_PEOPLE", _min_people_message(room))
             if not room_is_free(conn, room["room_id"], date_str, start, end):
                 raise ApiError(409, "ROOM_TIME_CONFLICT", f"{room['room_name']}在此時段已被預約或已有其他揪團")
         else:
-            room = _pick_room(conn, lib["library_id"], date_str, start, end, max_m)
+            room = _pick_room(conn, lib["library_id"], date_str, start, end, max_m, min_m)
             if not room:
-                raise ApiError(409, "NO_ROOM_AVAILABLE", "此時段沒有容量足夠的空閒討論室，請調整時間、人數或圖書館")
+                raise ApiError(409, "NO_ROOM_AVAILABLE", NO_ROOM_MESSAGE)
         try:
             cur = conn.execute(
                 "INSERT INTO group_invitation(organizer_id, group_name, library_id, room_id, activity_date, "
@@ -588,6 +600,8 @@ def create_group(conn, user, data: dict) -> dict:
         except sqlite3.IntegrityError as exc:
             if "ROOM_TIME_CONFLICT" in str(exc):
                 raise ApiError(409, "ROOM_TIME_CONFLICT", "此討論室在該時段已被預約或已有其他揪團")
+            if "ROOM_MIN_PEOPLE" in str(exc):
+                raise ApiError(422, "ROOM_MIN_PEOPLE", _min_people_message(room))
             raise
         gid = cur.lastrowid
         # 發起人自動成為第一位團員並計入人數
@@ -629,7 +643,7 @@ def _form_group(conn, g, now):
     members = joined_member_ids(conn, g["group_id"])
     for uid in members:
         notify(conn, uid, "group_formed", f"揪團成功成團：{g['group_name']}",
-               f"「{g['group_name']}」已達最低成團人數 {g['min_members']} 人，群組聊天室已開放。"
+               f"「{g['group_name']}」已達最低成團人數 {g['min_members']} 人，已停止招募，群組聊天室已開放。"
                f"地點：{g['library_name']} {g['room_name']}（{g['room_no']}），時間：{when_text(g)}。"
                f"提醒：成團不代表討論室已預約成功，目前場地狀態：{venue}。", link=_link(g["group_id"]), at=now)
         if status == "failed":
@@ -657,6 +671,8 @@ def join_group(conn, user, group_id) -> dict:
             raise ApiError(409, "GROUP_CANCELLED", "此揪團已取消")
         if g["status"] == "failed":
             raise ApiError(409, "GROUP_FAILED", "此揪團未成團，已停止招募")
+        if g["status"] == "formed":
+            raise ApiError(409, "GROUP_FORMED", "此揪團已成團，已停止招募")
         if n >= g["recruitment_deadline"] or n >= g["starts_at"]:
             raise ApiError(409, "RECRUITMENT_CLOSED", "招募已截止，無法加入")
         if g["member_count"] >= g["max_members"]:
@@ -678,7 +694,7 @@ def join_group(conn, user, group_id) -> dict:
             if "GROUP_FULL" in msg:
                 raise ApiError(409, "GROUP_FULL", "人數已達上限，無法加入")
             if "GROUP_CLOSED" in msg:
-                raise ApiError(409, "GROUP_CLOSED", "此揪團已停止招募")
+                raise ApiError(409, "GROUP_CLOSED", "此揪團已停止招募（已成團、未成團或已取消）")
             raise ApiError(409, "ALREADY_JOINED", "你已經加入這個揪團")
         log(conn, "group_join", user["user_id"], f"加入揪團 #{group_id}「{g['group_name']}」", now)
 
@@ -687,19 +703,11 @@ def join_group(conn, user, group_id) -> dict:
             notify(conn, g["organizer_id"], "group_joined", f"有人加入你的揪團：{g['group_name']}",
                    f"{user['name']} 加入了「{g['group_name']}」，目前 {count} / {g['max_members']} 人"
                    f"（最低成團 {g['min_members']} 人）。", link=_link(group_id), at=now)
+        # 達到最低成團人數 → 立即成團並停止招募（之後不再接受加入，也會從揪團大廳消失）
         formed_now = False
-        if g["status"] == "recruiting" and count >= g["min_members"]:
+        if count >= g["min_members"]:
             _form_group(conn, g, now)
             formed_now = True
-        elif g["status"] == "formed":
-            notify(conn, user["user_id"], "group_formed", f"已加入已成團的揪團：{g['group_name']}",
-                   f"你已加入「{g['group_name']}」，可以進入群組聊天室與其他成員討論。"
-                   f"目前場地狀態：{VENUE.get(g['booking_status'], VENUE[None])[1]}。", link=_link(group_id), at=now)
-        if count >= g["max_members"]:
-            for uid in joined_member_ids(conn, group_id):
-                notify(conn, uid, "group_full", f"揪團人數已達上限：{g['group_name']}",
-                       f"「{g['group_name']}」已達最高參與人數 {g['max_members']} 人，系統已自動停止招募。",
-                       link=_link(group_id), at=now)
     res = get_group(conn, user, group_id)
     res["formed_now"] = formed_now
     return res
@@ -777,13 +785,12 @@ def get_group(conn, viewer, group_id) -> dict:
     return info
 
 
-def lobby(conn, viewer, *, library_id=None, date_str=None, scope="open", q=None) -> dict:
+def lobby(conn, viewer, *, library_id=None, date_str=None, q=None) -> dict:
+    """揪團大廳只列出「招募中」的揪團：已成團、招募已截止、未成團、已取消的都不顯示
+    （成員仍可從「我的揪團」或連結查看）。"""
     now = clock.now()
-    sql = GROUP_SELECT + " WHERE 1 = 1"
-    args = [viewer["user_id"]]
-    if scope == "open":
-        sql += " AND g.status IN ('recruiting', 'formed') AND g.starts_at > ?"
-        args.append(clock.iso(now))
+    sql = GROUP_SELECT + " WHERE g.status = 'recruiting' AND g.recruitment_deadline > ?"
+    args = [viewer["user_id"], clock.iso(now)]
     if library_id:
         sql += " AND g.library_id = ?"
         args.append(library_id)
@@ -793,12 +800,8 @@ def lobby(conn, viewer, *, library_id=None, date_str=None, scope="open", q=None)
     if q:
         sql += " AND (g.group_name LIKE ? OR g.description LIKE ?)"
         args += [f"%{q}%", f"%{q}%"]
-    sql += " ORDER BY g.starts_at, g.group_id" if scope == "open" else " ORDER BY g.starts_at DESC, g.group_id DESC"
-    rows = conn.execute(sql + " LIMIT 200", args).fetchall()
+    rows = conn.execute(sql + " ORDER BY g.starts_at, g.group_id LIMIT 200", args).fetchall()
     items = [describe_group(r, viewer, now) for r in rows]
-    if scope == "open":
-        # 招募中的排前面，其次是已成團但仍可加入，最後是已額滿／截止
-        items.sort(key=lambda x: (not x["recruitment_open"], x["status"] != "recruiting", x["starts_at"]))
     return {"server_time": clock.iso(now), "items": items}
 
 

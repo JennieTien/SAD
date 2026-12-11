@@ -11,8 +11,6 @@ router = APIRouter(prefix="/api", tags=["libraries"])
 
 def rules() -> dict:
     return {"away_limit_minutes": config.AWAY_LIMIT_MINUTES,
-            "return_deadline_minutes": config.RETURN_DEADLINE_MINUTES,
-            "report_threshold": config.REPORT_THRESHOLD,
             "demo_mode": config.DEMO_MODE}
 
 

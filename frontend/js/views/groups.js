@@ -13,7 +13,7 @@ const BOOKING_STATUS = {
 // 篩選條件在切換分頁、即時更新時保留
 const filters = {
   rooms: { library_id: '', date: '', start: '', end: '', min_capacity: '', onlyFree: false },
-  lobby: { library_id: '', date: '', scope: 'open', q: '' },
+  lobby: { library_id: '', date: '', q: '' },
   mine: 'all',
   bookings: 'pending',
 };
@@ -104,9 +104,9 @@ export async function mount(el, { state, params, navigate }) {
           ${pill(r.booking_status_label, tone)}
         </header>
         <dl class="gcard-info">
-          <div><dt>可容納</dt><dd>${r.capacity} 人</dd></div>
+          <div><dt>使用人數</dt><dd>${r.min_people}～${r.capacity} 人</dd></div>
           <div><dt>日期</dt><dd>${fmtDay(r.date)}</dd></div>
-          <div class="span-2"><dt>設備</dt><dd class="small">${esc(r.description || '—')}</dd></div>
+          ${r.description ? `<div class="span-2"><dt>說明</dt><dd class="small">${esc(r.description)}</dd></div>` : ''}
         </dl>
         <div class="room-timeline" role="img" aria-label="${esc(`${data.open_time} 到 ${data.close_time} 的占用情形：${r.busy.map((b) => `${b.start}～${b.end} ${b.label}`).join('、') || '全天空閒'}`)}">
           <div class="rt-track">${r.busy.map(seg).join('')}${data.slot ? `<span class="rt-slot" style="left:${((toMin(data.slot.start) - o) / span) * 100}%;width:${((toMin(data.slot.end) - toMin(data.slot.start)) / span) * 100}%"></span>` : ''}</div>
@@ -125,16 +125,13 @@ export async function mount(el, { state, params, navigate }) {
   // ---------------------------------------------------------------- 揪團大廳
   async function lobbyTab() {
     const f = filters.lobby;
-    const q = new URLSearchParams({ scope: f.scope });
+    const q = new URLSearchParams();
     ['library_id', 'date', 'q'].forEach((k) => f[k] && q.set(k, f[k]));
     const { items } = await get(`/groups?${q}`);
     return `
       <div class="card">
         <form class="filters gfilters" id="lobbyFilters">
-          <div class="chips" role="group" aria-label="招募狀態">
-            <button type="button" class="chip${f.scope === 'open' ? ' active' : ''}" data-scope="open" aria-pressed="${f.scope === 'open'}">即將舉行</button>
-            <button type="button" class="chip${f.scope === 'all' ? ' active' : ''}" data-scope="all" aria-pressed="${f.scope === 'all'}">全部（含已結束）</button>
-          </div>
+          <div class="chips"><span class="chip active">招募中</span></div>
           <label class="inline-field">圖書館
             <select id="lf-lib"><option value="">全部</option>
               ${meta.libraries.map((l) => `<option value="${l.library_id}"${String(l.library_id) === f.library_id ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}
@@ -145,7 +142,7 @@ export async function mount(el, { state, params, navigate }) {
         </form>
       </div>
       ${items.length ? `<div class="group-grid">${items.map((g) => groupCard(g, { showJoin: !isAdmin })).join('')}</div>`
-        : emptyState(f.scope === 'open' ? '目前沒有正在招募的揪團，發起第一個吧！' : '沒有符合條件的揪團')}`;
+        : emptyState(f.library_id || f.date || f.q ? '沒有符合條件的招募中揪團' : '目前沒有正在招募的揪團，發起第一個吧！')}`;
   }
 
   // ---------------------------------------------------------------- 我的揪團
@@ -228,7 +225,6 @@ export async function mount(el, { state, params, navigate }) {
     const lf = el.querySelector('#lobbyFilters');
     if (lf) {
       lf.addEventListener('submit', (e) => e.preventDefault());
-      lf.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => { filters.lobby.scope = b.dataset.scope; load().catch(errorToast); }));
       lf.querySelector('#lf-lib').addEventListener('change', (e) => { filters.lobby.library_id = e.target.value; load().catch(errorToast); });
       lf.querySelector('#lf-date').addEventListener('change', (e) => { filters.lobby.date = e.target.value; load().catch(errorToast); });
       let t = null;
