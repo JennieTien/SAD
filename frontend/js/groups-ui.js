@@ -19,7 +19,6 @@ export function pill(label, tone) {
 export const statusPill = (g) => pill(g.status_label, g.status_tone);
 export const venuePill = (g) => pill(g.venue.label, g.venue.tone);
 
-export const MOCK_BANNER = (notice) => `<div class="banner banner-warn" role="note"><span class="pill tone-warn">測試資料</span>${esc(notice)}</div>`;
 
 // 人數進度：目前人數 / 最高人數，並標出最低成團門檻
 export function memberMeter(g) {
@@ -199,7 +198,6 @@ export async function openCreateForm({ prefill = {}, onCreated } = {}) {
     title: '發起討論室揪團', wide: true,
     body: `
       <form id="groupForm" class="gform" novalidate>
-        <div class="gform-full">${MOCK_BANNER(meta.notice)}</div>
         <label class="field gform-full"><span>揪團名稱 <span class="req">*</span></span>
           <input name="group_name" maxlength="60" required placeholder="例如：115-2 統計學期末考讀書團" data-autofocus></label>
         <label class="field"><span>目標圖書館 <span class="req">*</span></span>
@@ -224,7 +222,7 @@ export async function openCreateForm({ prefill = {}, onCreated } = {}) {
         <label class="field gform-full"><span>活動說明</span>
           <textarea name="description" rows="3" maxlength="500" placeholder="例如：一起準備統計學期末考，互相討論題目。"></textarea></label>
         <p class="note gform-full">你會自動成為第一位團員並計入人數。人數達到最低門檻時，系統會自動建立群組聊天室。
-          <strong>成團不代表討論室已預約成功</strong>：成團後狀態為「已成團，待確認場地預約」，由館員確認後才算預約成功。</p>
+          <strong>成團不代表討論室已預約成功</strong>：成團後請至政大討論室預約系統完成預約。</p>
         <p class="form-error gform-full" id="formError" role="alert" hidden></p>
       </form>`,
     footer: `<button type="button" class="btn btn-ghost" data-close>取消</button>

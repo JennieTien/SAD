@@ -24,7 +24,7 @@ class MockRoomGateway:
         return {
             "status": "pending",
             "external_ref": None,
-            "note": "尚未串接政大討論室預約系統：請發起人至學校系統完成預約，並由館員確認後才算預約成功。",
+            "note": "請發起人至政大討論室預約系統完成預約。",
         }
 
 

@@ -77,6 +77,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # 已移除「待回座」狀態：舊資料庫中的待回座座位改回暫離中（檢舉保留，等待館員處理）
     conn.execute("UPDATE seat_session SET status = 'away' WHERE status = 'flagged'")
     conn.execute("UPDATE report SET status = 'pending' WHERE status = 'escalated'")
+    # 舊版場地預約備註含「尚未串接政大討論室預約系統」提示，改為新文字
+    conn.execute("UPDATE room_booking SET status_note = '請發起人至政大討論室預約系統完成預約。' "
+                 "WHERE status_note LIKE '尚未串接政大討論室預約系統%'")
 
 
 def is_empty(conn: sqlite3.Connection) -> bool:

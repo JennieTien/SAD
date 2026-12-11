@@ -5,6 +5,8 @@ import {
   statusPill, venuePill, memberMeter, fmtWhen, joinGroup, leaveGroup, cancelGroup, pill,
 } from '../groups-ui.js';
 
+const NCCU_ROOM_BOOKING_URL = 'https://rbs.lib.nccu.edu.tw/nccuroom/conew/co_enter';
+
 export async function mount(el, { state, params }) {
   const gid = Number(params[0]);
   let g = await get(`/groups/${gid}`);
@@ -33,7 +35,8 @@ export async function mount(el, { state, params }) {
     let venueExplain = '';
     if (g.status === 'formed' || g.venue.status !== 'none') {
       venueExplain = {
-        pending: '揪團已成立，但<strong>討論室尚未完成預約</strong>。目前未串接政大討論室預約系統，需由館員確認後才算預約成功。',
+        pending: `揪團已成立，但<strong>討論室尚未完成預約</strong>。請前往政大討論室預約系統完成預約。
+          <a class="btn btn-primary btn-sm venue-link" href="${NCCU_ROOM_BOOKING_URL}" target="_blank" rel="noopener noreferrer">前往政大討論室預約系統 ↗</a>`,
         confirmed: '館員已確認討論室預約。',
         failed: '此時段的討論室無法預約，請在群組中討論改期或更換場地。',
         cancelled: '揪團已取消，場地預約申請一併取消。',

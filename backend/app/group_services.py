@@ -25,10 +25,6 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 NO_ROOM_MESSAGE = ("此時段沒有符合人數規定的空閒討論室（容量需容納最高人數，且最低報到人數不能多於最低成團人數），"
                    "請調整時間、人數或圖書館")
 
-MOCK_NOTICE = ("目前顯示的討論室與預約狀況為「測試資料」，尚未串接政大討論室預約系統，"
-               "不代表即時真實的預約資訊。")
-
-
 # ---------------------------------------------------------------------------
 # 時間工具（日期／時段皆為台灣當地時間）
 # ---------------------------------------------------------------------------
@@ -344,7 +340,6 @@ def meta(conn) -> dict:
         "last_date": (today + timedelta(days=config.ROOM_BOOKING_WINDOW_DAYS)).isoformat(),
         "data_source": config.ROOM_DATA_SOURCE,
         "is_live": get_gateway().is_live,
-        "notice": MOCK_NOTICE,
         "open_time": config.ROOM_OPEN_TIME,
         "close_time": config.ROOM_CLOSE_TIME,
         "slot_minutes": config.ROOM_SLOT_MINUTES,
@@ -404,7 +399,7 @@ def list_rooms(conn, viewer, *, library_id=None, date_str=None, start=None, end=
             "open_for_group": bool(open_groups),
         })
     return {"server_time": clock.iso(now), "date": d.isoformat(), "slot": {"start": start, "end": end} if slot else None,
-            "data_source": config.ROOM_DATA_SOURCE, "is_live": get_gateway().is_live, "notice": MOCK_NOTICE,
+            "data_source": config.ROOM_DATA_SOURCE, "is_live": get_gateway().is_live,
             "open_time": config.ROOM_OPEN_TIME, "close_time": config.ROOM_CLOSE_TIME, "rooms": items}
 
 
@@ -645,7 +640,7 @@ def _form_group(conn, g, now):
         notify(conn, uid, "group_formed", f"揪團成功成團：{g['group_name']}",
                f"「{g['group_name']}」已達最低成團人數 {g['min_members']} 人，已停止招募，群組聊天室已開放。"
                f"地點：{g['library_name']} {g['room_name']}（{g['room_no']}），時間：{when_text(g)}。"
-               f"提醒：成團不代表討論室已預約成功，目前場地狀態：{venue}。", link=_link(g["group_id"]), at=now)
+               f"提醒：成團不代表討論室已預約成功，目前場地狀態：{venue}，請至政大討論室預約系統完成預約。", link=_link(g["group_id"]), at=now)
         if status == "failed":
             notify(conn, uid, "booking_failed", f"討論室預約失敗：{g['group_name']}",
                    f"「{g['group_name']}」成團後確認場地時，{g['room_name']}（{g['room_no']}）在 {when_text(g)} "

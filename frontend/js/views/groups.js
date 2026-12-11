@@ -2,7 +2,7 @@
 import { get, post } from '../api.js';
 import { esc, fmtDateTime, emptyState, errorToast, toast, confirmDialog, withBusy } from '../ui.js';
 import {
-  MOCK_BANNER, groupCard, bindJoinButtons, openCreateForm, myGroupsHtml, bindMineChips, fmtDay, pill,
+  groupCard, bindJoinButtons, openCreateForm, myGroupsHtml, bindMineChips, fmtDay, pill,
 } from '../groups-ui.js';
 
 const TABS = [['rooms', '尋找討論室'], ['lobby', '揪團大廳'], ['mine', '我的揪團']];
@@ -41,7 +41,6 @@ export async function mount(el, { state, params, navigate }) {
         </div>
         ${isAdmin ? '' : '<button class="btn btn-primary" id="newGroup">＋ 發起揪團</button>'}
       </section>
-      ${MOCK_BANNER(meta.notice)}
       <nav class="tabs" aria-label="討論室揪團分頁">
         ${tabs.map(([k, label]) => `<a class="tab${k === tab ? ' active' : ''}" href="#/groups/${k}" ${k === tab ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
       </nav>
@@ -163,7 +162,7 @@ export async function mount(el, { state, params, navigate }) {
             ${[['pending', '待確認'], ['confirmed', '已確認'], ['failed', '失敗'], ['', '全部']].map(([k, l]) => `<button type="button" class="chip${k === st ? ' active' : ''}" data-bstatus="${k}" aria-pressed="${k === st}">${l}</button>`).join('')}
           </div>
         </div>
-        <p class="small muted">尚未串接政大討論室預約系統。成團後的預約申請會停在「待確認」，請至學校系統確認或完成預約後，在此標示結果；系統會通知所有成員。</p>
+        <p class="small muted">成團後的預約申請會停在「待確認」，請至政大討論室預約系統確認後，在此標示結果；系統會通知所有成員。</p>
         ${items.length ? `<div class="table-wrap"><table class="table">
           <thead><tr><th>揪團</th><th>討論室</th><th>時間</th><th>人數</th><th>狀態</th><th>操作</th></tr></thead>
           <tbody>${items.map((b) => {

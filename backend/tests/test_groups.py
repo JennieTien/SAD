@@ -98,7 +98,7 @@ def test_rooms_are_labelled_as_mock_data(client, who, lib):
     res = client.get("/api/discussion/rooms", headers=who("A"))
     assert res.status_code == 200
     data = res.json()
-    assert data["data_source"] == "mock" and data["is_live"] is False and "測試資料" in data["notice"]
+    assert data["data_source"] == "mock" and data["is_live"] is False
     libs = {r["library_name"] for r in data["rooms"]}
     assert libs == {"中正圖書館", "達賢圖書館", "商學院圖書館", "綜院圖書館"}
     r = data["rooms"][0]

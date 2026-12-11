@@ -796,6 +796,7 @@ main:focus { outline: none; }
 .venue-box { margin-top: 14px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
 .venue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .venue-box p:last-child { margin-bottom: 0; }
+.venue-box .venue-link { display: flex; width: fit-content; margin-top: 8px; text-decoration: none; }
 .member-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .member-list li { display: flex; align-items: center; gap: 10px; }
 .member-list li > div { flex: 1; min-width: 0; }
