@@ -6,12 +6,13 @@ import pytest
 
 from app import clock, config
 from app.main import sweep_once
+from conftest import seat_qr
 
 
 # ---------------------------------------------------------------- helpers
 
 def sit(client, h, seat_id, confirm=False):
-    return client.post("/api/sessions", json={"seat_id": seat_id, "confirm_switch": confirm}, headers=h)
+    return client.post("/api/sessions", json={"qr_token": seat_qr(seat_id), "confirm_switch": confirm}, headers=h)
 
 
 def me(client, h):
@@ -515,3 +516,23 @@ def test_dev_fast_forward(client, users, free_seat):
     res = client.post(f"/api/dev/sessions/{sid}/fast-forward", json={"minutes": config.AWAY_LIMIT_MINUTES + 1}, headers=users["admin"])
     assert res.status_code == 200
     assert report(client, users["B"], sid).status_code == 201
+
+
+def test_sit_requires_qr_code(client, users, free_seat):
+    """不能只憑座位編號入座，一定要掃描座位上的 QR Code。"""
+    seat = free_seat()
+    res = client.post("/api/sessions", json={"seat_id": seat}, headers=users["A"])
+    assert res.status_code == 400 and res.json()["error"]["code"] == "QR_REQUIRED"
+    assert client.post("/api/sessions", json={}, headers=users["A"]).json()["error"]["code"] == "QR_REQUIRED"
+    # 學生看平面圖拿不到 QR token（避免不掃碼直接呼叫 API 入座）
+    seats = client.get("/api/libraries/1/seats", headers=users["A"]).json()["seats"]
+    assert all("qr_token" not in s for s in seats)
+
+
+def test_sit_uses_scanned_seat_not_selected_seat(client, users, free_seat):
+    """在平面圖選了 A 座位，但掃描的是 B 座位的 QR Code：入座 B。"""
+    selected, scanned = free_seat(), free_seat()
+    res = client.post("/api/sessions", json={"seat_id": selected, "qr_token": seat_qr(scanned)}, headers=users["A"])
+    assert res.status_code == 201 and res.json()["seat_id"] == scanned
+    me = client.get("/api/me", headers=users["A"]).json()
+    assert me["current_seat"]["seat_id"] == scanned

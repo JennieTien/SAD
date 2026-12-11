@@ -883,3 +883,7 @@ main:focus { outline: none; }
 .qr-done .btn-row.center { justify-content: center; }
 .qr-success h1 { margin-top: 2px; }
 .qr-check { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 8px; border-radius: 50%; background: var(--st-available, #1f9d55); color: #fff; }
+
+/* 掃碼入座：平面圖選的座位、與掃描座位不同時的提示 */
+.scan-want { margin: 12px 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--tone-info-bg, var(--surface-2)); border: 1px solid var(--border); text-align: left; }
+.note-warn { background: var(--tone-warn-bg); color: var(--tone-warn); border-color: color-mix(in srgb, var(--tone-warn) 25%, transparent); text-align: left; }

@@ -219,8 +219,8 @@ def seats_for_library(conn, library_id, viewer, *, include_users=False) -> list[
             **describe_session(r, now=now, viewer_id=viewer["user_id"], viewer_role=viewer["role"],
                                i_reported=r["i_reported"], report_count=r["report_count"] or 0),
         }
-        # QR token 平時只提供給館員（列印 QR Code）；示範模式下開放給學生模擬掃碼
-        if include_users or config.DEMO_MODE:
+        # QR token 只提供給館員（列印 QR Code）；學生必須實際掃描座位上的 QR Code 才能入座
+        if include_users:
             item["qr_token"] = r["qr_token"]
         if include_users and r["user_id"]:
             item["user"] = {"user_id": r["user_id"], "name": r["user_name"], "student_no": r["user_student_no"]}
@@ -291,21 +291,20 @@ def my_current_seat(conn, user) -> dict | None:
 # 入座（含一人一席、換座、QR）
 # ---------------------------------------------------------------------------
 
-def sit(conn, user, *, seat_id=None, qr_token=None, confirm_switch=False) -> dict:
+def sit(conn, user, *, qr_token=None, confirm_switch=False) -> dict:
+    """入座。必須掃描座位上的 QR Code（qr_token），不能只憑座位編號入座。
+    入座的座位一律以掃描到的 QR Code 為準。"""
     _require_student(user)
+    if not qr_token:
+        raise ApiError(400, "QR_REQUIRED", "請掃描座位上的 QR Code 入座")
     now = clock.now()
     with transaction(conn):
         sweep(conn, now)
-        if qr_token:
-            seat = conn.execute(
-                "SELECT s.*, l.name AS library_name FROM seat s JOIN library l ON l.library_id = s.library_id "
-                "WHERE s.qr_token = ? AND s.is_active = 1", (qr_token,)).fetchone()
-        else:
-            seat = conn.execute(
-                "SELECT s.*, l.name AS library_name FROM seat s JOIN library l ON l.library_id = s.library_id "
-                "WHERE s.seat_id = ? AND s.is_active = 1", (seat_id,)).fetchone()
+        seat = conn.execute(
+            "SELECT s.*, l.name AS library_name FROM seat s JOIN library l ON l.library_id = s.library_id "
+            "WHERE s.qr_token = ? AND s.is_active = 1", (qr_token,)).fetchone()
         if not seat:
-            raise ApiError(404, "SEAT_NOT_FOUND", "找不到此座位")
+            raise ApiError(404, "SEAT_NOT_FOUND", "QR Code 無效或座位已停用")
 
         occupant = get_active_session_for_seat(conn, seat["seat_id"])
         if occupant:
@@ -337,7 +336,7 @@ def sit(conn, user, *, seat_id=None, qr_token=None, confirm_switch=False) -> dic
             raise ApiError(409, "SEAT_TAKEN", "此座位剛剛已被其他同學使用")
         session_id = cur.lastrowid
         log_action(conn, "sit", user_id=user["user_id"], actor_id=user["user_id"], session_id=session_id,
-                   seat_id=seat["seat_id"], detail="QR Code 入座" if qr_token else None, at=now)
+                   seat_id=seat["seat_id"], detail="QR Code 入座", at=now)
     return {
         "session_id": session_id,
         "seat_id": seat["seat_id"],

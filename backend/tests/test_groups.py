@@ -13,6 +13,7 @@ import pytest
 from app import clock, group_services as gs
 from app.main import group_sweep_once
 from app.security import hash_token, new_token
+from conftest import seat_qr
 
 
 # ---------------------------------------------------------------- helpers
@@ -600,7 +601,7 @@ def test_min_members_cannot_be_below_room_minimum(client, who, conn, make_group,
 def test_seat_features_unaffected(client, who, free_seat):
     """揪團與座位互不影響：有揪團的同學仍可正常入座、暫離、離座。"""
     h = who("A")
-    sid = client.post("/api/sessions", json={"seat_id": free_seat()}, headers=h).json()["session_id"]
+    sid = client.post("/api/sessions", json={"qr_token": seat_qr(free_seat())}, headers=h).json()["session_id"]
     assert client.post(f"/api/sessions/{sid}/away", headers=h).status_code == 200
     assert client.post(f"/api/sessions/{sid}/leave", headers=h).status_code == 200
 

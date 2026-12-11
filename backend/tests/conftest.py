@@ -97,3 +97,13 @@ def free_seat(conn):
                 return sid
         raise AssertionError("no free seat")
     return find
+
+
+def seat_qr(seat_id):
+    """測試用：取得座位的 QR token（入座必須以 QR Code 進行）。"""
+    c = db.connect(config.DB_PATH)
+    try:
+        row = c.execute("SELECT qr_token FROM seat WHERE seat_id = ?", (seat_id,)).fetchone()
+        return row[0] if row else f"no-such-seat-{seat_id}"
+    finally:
+        c.close()

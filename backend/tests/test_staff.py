@@ -6,6 +6,7 @@ import pytest
 
 from app import clock, config, import_seats
 from app.routers import staff as staff_router
+from conftest import seat_qr
 
 USERNAME, PASSWORD = "library-staff", "test-staff-pass-123"
 
@@ -31,7 +32,7 @@ def staff(client):
 def overdue_report(client, users, free_seat):
     """A 入座 → 暫離 → 超過 60 分鐘 → B 檢舉（附補充說明）。回傳 (report_id, session_id, seat_id)。"""
     seat_id = free_seat()
-    sid = client.post("/api/sessions", json={"seat_id": seat_id}, headers=users["A"]).json()["session_id"]
+    sid = client.post("/api/sessions", json={"qr_token": seat_qr(seat_id)}, headers=users["A"]).json()["session_id"]
     assert client.post(f"/api/sessions/{sid}/away", headers=users["A"]).status_code == 200
     clock.advance(minutes=config.AWAY_LIMIT_MINUTES + 1)
     res = client.post("/api/reports", json={"session_id": sid, "note": "桌上有筆電和水壺"}, headers=users["B"])
@@ -86,7 +87,7 @@ def test_unauthenticated_and_wrong_scope_are_rejected(client, users, staff):
     # 管理員端權杖只能使用管理員端：不能呼叫學生端或館員後台 API
     assert client.get("/api/me", headers=staff).status_code == 401
     assert client.get("/api/admin/reports", headers=staff).status_code == 401
-    assert client.post("/api/sessions", json={"seat_id": 1}, headers=staff).status_code == 401
+    assert client.post("/api/sessions", json={"qr_token": seat_qr(1)}, headers=staff).status_code == 401
 
 
 def test_logout_invalidates_token(client, staff):
@@ -108,7 +109,7 @@ def test_report_does_not_release_seat(client, users, overdue_report):
     _, sid, seat_id = overdue_report
     s = seat_state(client, users["C"], seat_id)
     assert s["status"] == "away" and s["report_count"] == 1
-    assert client.post("/api/sessions", json={"seat_id": seat_id}, headers=users["C"]).json()["error"]["code"] \
+    assert client.post("/api/sessions", json={"qr_token": seat_qr(seat_id)}, headers=users["C"]).json()["error"]["code"] \
         == "SEAT_TAKEN"
 
 
@@ -189,7 +190,7 @@ def test_full_flow_start_then_release(client, conn, users, staff, overdue_report
     assert k["can_start"] is False and k["can_release"] is False
 
     # 其他使用者可以重新選擇該座位；新的使用不受舊紀錄影響
-    res = client.post("/api/sessions", json={"seat_id": seat_id}, headers=users["C"])
+    res = client.post("/api/sessions", json={"qr_token": seat_qr(seat_id)}, headers=users["C"])
     assert res.status_code == 201
     assert client.post(f"/api/sessions/{sid}/return", headers=users["A"]).json()["error"]["code"] == "SEAT_RELEASED"
     assert seat_state(client, users["B"], seat_id)["status"] == "occupied"
@@ -246,7 +247,7 @@ def test_admin_backend_still_works(client, users, overdue_report):
 
 def test_report_note_validation(client, users, free_seat):
     seat_id = free_seat()
-    sid = client.post("/api/sessions", json={"seat_id": seat_id}, headers=users["A"]).json()["session_id"]
+    sid = client.post("/api/sessions", json={"qr_token": seat_qr(seat_id)}, headers=users["A"]).json()["session_id"]
     client.post(f"/api/sessions/{sid}/away", headers=users["A"])
     clock.advance(minutes=config.AWAY_LIMIT_MINUTES + 1)
     res = client.post("/api/reports", json={"session_id": sid, "note": "x" * 201}, headers=users["B"])

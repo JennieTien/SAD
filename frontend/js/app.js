@@ -19,7 +19,7 @@ const routes = [
   { re: /^#\/libraries\/(\d+)$/, view: libraryView },
   { re: /^#\/libraries$/, view: libraryView },
   { re: /^#\/seat\/qr\/([\w-]+)$/, view: qrView },
-  { re: /^#\/scan$/, view: scanView },
+  { re: /^#\/scan(?:\/(\d+))?$/, view: scanView },
   { re: /^#\/groups\/(\d+)$/, view: groupDetailView },
   { re: /^#\/groups(?:\/(rooms|lobby|mine|bookings))?$/, view: groupsView },
   { re: /^#\/profile(?:\/(\w+))?$/, view: profileView },

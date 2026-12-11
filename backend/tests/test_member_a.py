@@ -7,6 +7,7 @@ import pytest
 
 from app import import_seats, seed
 from app.import_seats import ImportError_
+from conftest import seat_qr
 
 SAMPLE = Path(__file__).resolve().parent.parent / "samples" / "seats_law_example.csv"
 
@@ -99,7 +100,7 @@ def test_import_new_seat_gets_random_token_and_is_usable(conn, fresh_db, tmp_pat
     s25 = law_seat(conn, new_no)
     assert s25["is_active"] == 1 and len(s25["qr_token"]) >= 20
     assert conn.execute("SELECT total_seats FROM library WHERE code = 'law'").fetchone()[0] == n + 1
-    res = client.post("/api/sessions", json={"seat_id": s25["seat_id"]}, headers=users["A"])
+    res = client.post("/api/sessions", json={"qr_token": seat_qr(s25["seat_id"])}, headers=users["A"])
     assert res.status_code == 201
 
 
@@ -146,7 +147,7 @@ def test_deactivate_missing_seats(conn, fresh_db, tmp_path, client, users):
     assert seat["is_active"] == 0
     seats = client.get(f"/api/libraries/{lib}/seats", headers=users["A"]).json()["seats"]
     assert removed not in {s["seat_no"] for s in seats}                 # 座位圖不再顯示
-    res = client.post("/api/sessions", json={"seat_id": seat["seat_id"]}, headers=users["A"])
+    res = client.post("/api/sessions", json={"qr_token": seat_qr(seat["seat_id"])}, headers=users["A"])
     assert res.status_code == 404 and res.json()["error"]["code"] == "SEAT_NOT_FOUND"   # 不能入座
     assert client.get(f"/api/seats/qr/{seat['qr_token']}", headers=users["A"]).status_code == 404
 

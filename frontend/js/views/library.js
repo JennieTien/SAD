@@ -5,9 +5,10 @@
 // 沒有平面圖或資料對不上時使用方格座位圖。
 import { get } from '../api.js';
 import { esc, STATUS, statusBadge, seatStatus, countdown, elapsed, fmtTime, openModal, crowdMeter, crowdLevel } from '../ui.js';
-import { sitDown, goAway, returnSeat, leaveSeat, reportSeat } from '../actions.js';
+import { goAway, returnSeat, leaveSeat, reportSeat } from '../actions.js';
+import { rememberWantedSeat } from './scan.js';
 
-export async function mount(el, { state, params }) {
+export async function mount(el, { state, params, navigate }) {
   let libs = (await get('/libraries')).libraries;
   let libId = params[0] ? Number(params[0]) : (state.lastLibraryId || libs[0].library_id);
   if (!libs.some((l) => l.library_id === libId)) libId = libs[0].library_id;
@@ -391,8 +392,9 @@ export async function mount(el, { state, params }) {
     if (seat.status === 'available') {
       if (isAdmin) note = '館員帳號無法入座。';
       else {
-        buttons.push(`<button class="btn btn-primary" data-act="sit">確認入座</button>`);
-        if (me.current_seat) note = `你目前使用 ${me.current_seat.library_name} ${me.current_seat.seat_no} 號座位，入座此座位前會先詢問是否釋出原座位。`;
+        buttons.push(`<button class="btn btn-primary" data-act="sit">掃描 QR Code 入座</button>`);
+        note = '入座必須掃描座位桌上的 QR Code。系統會以掃描到的座位為準。';
+        if (me.current_seat) note += `<br>你目前使用 ${me.current_seat.library_name} ${me.current_seat.seat_no} 號座位，入座前會先詢問是否釋出原座位。`;
       }
     } else if (seat.is_mine) {
       if (seat.status === 'occupied') buttons.push(`<button class="btn btn-warn" data-act="away">暫離</button>`);
@@ -418,15 +420,17 @@ export async function mount(el, { state, params }) {
       }
     }
     if (isAdmin && seat.status !== 'available') note += `<br><a href="#/admin/seats">前往館員後台管理此座位</a>`;
-    if (seat.qr_token && seat.status === 'available' && !isAdmin) {
-      note += `<p class="small muted qr-hint">示範：<a href="#/seat/qr/${esc(seat.qr_token)}">模擬掃描此座位的 QR Code</a></p>`;
-    }
 
     modal.setBody(`<dl class="kv kv-modal">${rows.join('')}</dl>${note ? `<div class="note">${note}</div>` : ''}`);
     modal.setFooter(`<button type="button" class="btn btn-ghost" data-close>關閉</button>${buttons.join('')}`);
     modal.foot.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
       const act = b.dataset.act;
-      if (act === 'sit') { const res = await sitDown({ seatId: seat.seat_id, label }); if (res) modal?.close(); }
+      if (act === 'sit') {
+        // 不能直接入座：記下想坐的座位，開啟掃描畫面強制掃描 QR Code
+        rememberWantedSeat({ seat_id: seat.seat_id, seat_no: seat.seat_no, library_id: libId, library_name: lib.name });
+        modal?.close();
+        navigate(`#/scan/${seat.seat_id}`);
+      }
       if (act === 'away') goAway(seat.session_id, rules);
       if (act === 'return') returnSeat(seat.session_id);
       if (act === 'leave') { await leaveSeat(seat.session_id, label); }

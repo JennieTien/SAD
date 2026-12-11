@@ -5,10 +5,14 @@ import { confirmDialog, toast, errorToast } from './ui.js';
 
 const refresh = () => window.dispatchEvent(new CustomEvent('app:refresh'));
 
-export async function sitDown({ seatId, qrToken, label }) {
-  const body = qrToken ? { qr_token: qrToken } : { seat_id: seatId };
-  const ok = await confirmDialog({ title: '確認入座', message: `確認要使用 ${label} 嗎？`, confirmLabel: '確認入座' });
-  if (!ok) return null;
+// 入座一律以掃描到的座位 QR Code 為準（後端不接受只給座位編號）。
+// ask=false：使用者剛用相機掃描，掃描本身就是確認，不再跳確認視窗（換座仍會詢問）。
+export async function sitDown({ qrToken, label, ask = true }) {
+  const body = { qr_token: qrToken };
+  if (ask) {
+    const ok = await confirmDialog({ title: '確認入座', message: `確認要使用 ${label} 嗎？`, confirmLabel: '確認入座' });
+    if (!ok) return null;
+  }
   try {
     const res = await post('/sessions', body);
     toast(`已入座：${res.library_name} ${res.seat_no} 號座位`, 'success');
