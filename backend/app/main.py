@@ -39,7 +39,7 @@ def group_sweep_once() -> dict:
 
 
 async def scheduler_loop():
-    """後端排程：不依賴任何使用者開啟網頁，定期處理暫離超時與待回座逾時。"""
+    """後端排程：不依賴任何使用者開啟網頁，定期標記暫離超時的座位（可檢舉）並通知使用者，以及處理揪團。"""
     while True:
         try:
             result = await run_in_threadpool(sweep_once)

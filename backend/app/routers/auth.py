@@ -106,7 +106,7 @@ def demo_accounts(conn=Depends(get_db)):
 
 @router.post("/demo-login")
 def demo_login(body: DemoLoginIn, response: Response, conn=Depends(get_db)):
-    """示範模式專用：一鍵切換測試帳號，方便測試雙人檢舉等多人情境。"""
+    """示範模式專用：一鍵切換測試帳號，方便測試超時檢舉、揪團等多人情境。"""
     if not config.DEMO_MODE:
         raise ApiError(403, "DEMO_DISABLED", "示範登入已停用")
     if body.student_no not in {a["student_no"] for a in DEMO_ACCOUNTS}:
