@@ -4,16 +4,20 @@ import {
   esc, avatar, fmtDateTime, fmtDate, ACTION_LABELS, ACTION_TONE, reportBadge, END_REASON, emptyState, errorToast,
 } from '../ui.js';
 import { mySeatCard, bindMySeatCard } from '../components.js';
+import { myGroupsHtml, bindMineChips } from '../groups-ui.js';
 
-const TABS = [
-  ['overview', '總覽'], ['seat', '我的座位'], ['history', '操作紀錄'], ['reports', '檢舉紀錄'],
+const ALL_TABS = [
+  ['overview', '總覽'], ['seat', '我的座位'], ['groups', '我的揪團'], ['history', '操作紀錄'], ['reports', '檢舉紀錄'],
   ['violations', '違規紀錄'], ['notifications', '通知'],
 ];
 
 export async function mount(el, { state, params, reloadMe }) {
+  // 館員帳號不能參加揪團，不顯示「我的揪團」
+  const TABS = state.me.user.role === 'admin' ? ALL_TABS.filter(([k]) => k !== 'groups') : ALL_TABS;
   const tab = TABS.some(([k]) => k === params[0]) ? params[0] : 'overview';
   document.title = `${TABS.find(([k]) => k === tab)[1]}｜我的個人檔案`;
   let historyFilter = 'all';
+  let groupsFilter = 'all';
 
   async function load() {
     const me = state.me;
@@ -21,6 +25,7 @@ export async function mount(el, { state, params, reloadMe }) {
     let body = '';
     if (tab === 'overview') body = await overview(me);
     if (tab === 'seat') body = mySeatCard(me);
+    if (tab === 'groups') body = await groupsTab();
     if (tab === 'history') body = await historyTab();
     if (tab === 'reports') body = await reportsTab();
     if (tab === 'violations') body = await violationsTab();
@@ -55,12 +60,24 @@ export async function mount(el, { state, params, reloadMe }) {
             <div><dt>姓名</dt><dd>${esc(u.name)}</dd></div>
             <div><dt>學號</dt><dd>${esc(u.student_no_masked)}</dd></div>
             <div><dt>身分</dt><dd>${u.role === 'admin' ? '圖書館管理員' : '學生'}</dd></div>
-            <div><dt>登入方式</dt><dd>${u.auth_provider === 'nccu_sso' ? '政大 SSO' : '模擬登入（原型）'}</dd></div>
+            <div><dt>登入方式</dt><dd>${u.email_verified_at ? '政大信箱驗證碼' : '測試帳號（示範模式）'}</dd></div>
+            <div><dt>政大信箱</dt><dd>${u.email ? esc(u.email) : '<span class="muted">尚未驗證</span>'}</dd></div>
             <div><dt>註冊時間</dt><dd>${fmtDate(u.created_at)}</dd></div>
             <div><dt>累積違規</dt><dd>${u.violation_count} 次 <a class="small" href="#/profile/violations">查看</a></dd></div>
           </dl>
         </div>
         ${mySeatCard(me)}
+      </div>`;
+  }
+
+  async function groupsTab() {
+    const { items } = await get('/groups/mine');
+    return `
+      <div class="card">
+        <div class="section-head"><h2 class="card-title">我的揪團</h2>
+          <a class="btn btn-sm btn-ghost" href="#/groups/lobby">前往揪團大廳</a></div>
+        <p class="muted small">我發起與參加的討論室揪團，點選可查看活動詳情或進入群組聊天室。活動結束後紀錄與聊天內容會保留。</p>
+        ${myGroupsHtml(items, groupsFilter)}
       </div>`;
   }
 
@@ -87,7 +104,7 @@ export async function mount(el, { state, params, reloadMe }) {
                 <div class="tl-top"><strong>${esc(ACTION_LABELS[h.action] || h.action)}</strong><time>${fmtDateTime(h.created_at)}</time></div>
                 <div class="muted small">${h.library_name ? `${esc(h.library_name)} ${esc(h.seat_no)} 號座位` : ''}
                   ${h.actor_role === 'admin' && h.action.startsWith('admin') ? `・執行者：${esc(h.actor_name)}` : ''}
-                  ${h.action === 'auto_release' || h.action === 'flagged' || h.action === 'away_overdue' ? '・系統' : ''}</div>
+                  ${h.action === 'auto_release' || h.action === 'flagged' || h.action === 'away_overdue' || h.action === 'reported' ? '・系統' : ''}</div>
                 ${h.detail ? `<div class="small">${esc(h.detail)}</div>` : ''}
               </div>
             </li>`).join('')}
@@ -96,16 +113,15 @@ export async function mount(el, { state, params, reloadMe }) {
   }
 
   async function reportsTab() {
-    const { items, report_threshold } = await get('/me/reports');
+    const { items } = await get('/me/reports');
     return `
       <div class="card">
         <h2 class="card-title">我的檢舉紀錄</h2>
         ${items.length ? `<div class="table-wrap"><table class="table">
-          <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>狀態</th><th>雙人門檻</th></tr></thead>
+          <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>狀態</th></tr></thead>
           <tbody>${items.map((r) => `<tr>
             <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.library_name)}</td><td>${esc(r.seat_no)} 號</td>
             <td>${reportBadge(r.status)}${r.review_note ? `<div class="small muted">館員備註：${esc(r.review_note)}</div>` : ''}</td>
-            <td>${r.threshold_reached ? '<span class="pill tone-serious">已達 ' + report_threshold + ' 人</span>' : '<span class="pill tone-neutral">未達</span>'}</td>
           </tr>`).join('')}</tbody></table></div>` : emptyState('你還沒有提出任何檢舉')}
       </div>`;
   }
@@ -138,12 +154,18 @@ export async function mount(el, { state, params, reloadMe }) {
           <li class="notif ${n.read_at ? '' : 'unread'} notif-${esc(n.type)}">
             <div class="notif-top"><strong>${esc(n.title)}</strong><time>${fmtDateTime(n.created_at)}</time></div>
             <p>${esc(n.body)}</p>
+            ${/^#\/[\w/-]+$/.test(n.link || '') ? `<a class="btn btn-sm btn-ghost" href="${esc(n.link)}" data-open-link="${n.read_at ? '' : n.notification_id}">查看活動</a>` : ''}
             ${n.read_at ? '' : `<button class="btn btn-sm btn-ghost" data-read="${n.notification_id}">標為已讀</button>`}
           </li>`).join('')}</ul>` : emptyState('目前沒有通知')}
       </div>`;
   }
 
   function bind() {
+    bindMineChips(el, (k) => { groupsFilter = k; load(); });
+    // 從通知點進活動時順便標為已讀
+    el.querySelectorAll('[data-open-link]').forEach((a) => a.addEventListener('click', () => {
+      if (a.dataset.openLink) post(`/me/notifications/${a.dataset.openLink}/read`).then(reloadMe).catch(() => null);
+    }));
     el.querySelector('#historyFilter')?.addEventListener('change', (e) => { historyFilter = e.target.value; load(); });
     el.querySelector('#readAll')?.addEventListener('click', async () => {
       try { await post('/me/notifications/read-all'); await reloadMe(); await load(); } catch (e) { errorToast(e); }

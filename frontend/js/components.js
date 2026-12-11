@@ -1,5 +1,5 @@
 // 可重複使用的畫面元件：我的座位卡片。
-import { esc, statusBadge, countdown, elapsed, fmtTime } from './ui.js';
+import { esc, statusBadge, seatStatus, countdown, elapsed, fmtTime } from './ui.js';
 import { goAway, returnSeat, leaveSeat } from './actions.js';
 
 export function mySeatCard(me, { compact = false } = {}) {
@@ -22,27 +22,23 @@ export function mySeatCard(me, { compact = false } = {}) {
   let alert = '';
   if (cur.status === 'away') {
     timer = cur.is_overdue
-      ? `<div class="timer timer-over"><span>已暫離</span>${elapsed(cur.away_elapsed_seconds)}<small>已超過暫離時間，其他同學可以檢舉</small></div>`
+      ? `<div class="timer timer-over"><span>已暫離</span>${elapsed(cur.away_elapsed_seconds)}<small>已超過 ${rules.away_limit_minutes} 分鐘，其他同學可以檢舉</small></div>`
       : `<div class="timer timer-away"><span>暫離中，剩餘</span>${countdown(cur.away_remaining_seconds, { refresh: true })}
            <small>開始於 ${fmtTime(cur.away_since)}・已暫離 ${elapsed(cur.away_elapsed_seconds, { cls: 'inline' })}</small></div>`;
     if (cur.report_count > 0) {
-      alert = `<p class="inline-alert tone-warn">已有 ${cur.report_count} 人檢舉（門檻 ${cur.report_threshold} 人）</p>`;
+      alert = `<div class="banner banner-critical" role="alert"><strong>你的座位已被同學檢舉</strong>
+        館員將前往處理，請儘快返回座位。館員收走物品並確認後，座位會被釋出並記違規一次。</div>`;
     }
-  } else if (cur.status === 'flagged') {
-    alert = `<div class="banner banner-critical" role="alert"><strong>你的座位已經收到 ${cur.report_count} 位同學檢舉</strong>
-      請於 ${rules.return_deadline_minutes} 分鐘內返回座位，否則系統將自動釋出座位並記違規一次。</div>`;
-    timer = `<div class="timer timer-flagged"><span>回座期限剩餘</span>${countdown(cur.deadline_remaining_seconds, { refresh: true })}
-      <small>暫離開始 ${fmtTime(cur.away_since)}</small></div>`;
   }
   const buttons = [];
   if (cur.status === 'occupied') buttons.push(`<button class="btn btn-warn" data-act="away">暫離</button>`);
-  if (cur.status === 'away' || cur.status === 'flagged') buttons.push(`<button class="btn btn-primary" data-act="return">返回座位</button>`);
+  if (cur.status === 'away') buttons.push(`<button class="btn btn-primary" data-act="return">返回座位</button>`);
   buttons.push(`<button class="btn btn-ghost-danger" data-act="leave">離座</button>`);
   if (!compact) buttons.push(`<a class="btn btn-ghost" href="#/libraries/${cur.library_id}">查看座位圖</a>`);
 
-  return `<div class="card myseat myseat-${cur.status}">
+  return `<div class="card myseat myseat-${seatStatus(cur)}">
     <div class="myseat-head">
-      <h2 class="card-title">我的座位</h2>${statusBadge(cur.status)}
+      <h2 class="card-title">我的座位</h2>${statusBadge(seatStatus(cur))}
     </div>
     ${alert}
     <dl class="kv">

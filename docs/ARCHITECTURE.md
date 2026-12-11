@@ -37,26 +37,30 @@ FastAPI ── routers（驗證、權限、輸入格式）
 | 違規次數由資料推導 | 只新增／撤銷 `violation` 紀錄 | 觸發器自動維護 `users.violation_count` |
 | 時間判斷 | 全部使用後端 `clock.now()`；API 回傳剩餘秒數 | — |
 | 不信任前端 user_id | 身分只來自登入權杖 | 權杖只存 SHA-256 雜湊 |
+| 管理員端與學生端權限分開 | `require_staff` 只接受 `scope='staff'`；`get_current_user` 只接受 `scope='user'` | `auth_token.scope` |
+| 檢舉不直接釋出、釋出只執行一次 | 管理員端二次確認（`confirm: true`）後，`_confirm_and_release()` 在同一交易內更新檢舉與座位紀錄；條件式 UPDATE 防止重複 | `trg_report_release_once`（`released_at` 寫入後不可再改） |
 
 併發：`BEGIN IMMEDIATE` 在交易一開始就取得寫入鎖，所有「讀取→檢查→寫入」在同一把鎖內完成；部分唯一索引是最後防線。測試 T8 以兩條執行緒同時搶同一座位，重複 5 次，每次只有一人成功。
 
 ## 3. 狀態機
 
 ```
-              入座                 暫離                 30 分鐘後（可被檢舉）
- Available ─────────► Occupied ─────────► Away ─────────────────────────────┐
-     ▲                  ▲   ▲               │ 回座                          │
-     │                  │   └───────────────┘                               │ 第 2 位不同學生檢舉
-     │                  │ 15 分鐘內回座（檢舉 → cleared，不記違規）           ▼
-     │                  └──────────────────────────────────────────── Flagged
-     │  離座／換座／館員釋出（任何狀態）                                      │
-     ├───────────────────────────────────────────────────────────────────── │
-     │  15 分鐘未回座：系統自動釋出 + violation（檢舉 → upheld）              │
-     └──────────────────────────────────────────────────────────────────────┘
- 館員撤銷誤檢舉：有效檢舉 < 2 → Flagged 回到 Away；若已自動釋出 → 撤銷該次違規
+              入座                 暫離                     滿 60 分鐘
+ Available ─────────► Occupied ─────────► Away：暫離中 ─────────────► Away：可檢舉
+     ▲                  ▲   ▲               │ 回座                       │  │
+     │                  │   └───────────────┘                            │  │ 1 位學生檢舉
+     │                  │   回座（館員確認前；檢舉 → cleared，不記違規）   │  ▼ → 通知館員
+     │                  └────────────────────────────────────────────────┘  （座位不變）
+     │  離座／換座／館員手動釋出（任何狀態）                                    │
+     ├──────────────────────────────────────────────────────────────────────  │
+     │  館員到場收走物品 →「確認檢舉」：釋出 + violation（檢舉 → upheld）        │
+     └─────────────────────────────────────────────────────────────────────────┘
+ 館員撤銷誤檢舉：座位維持暫離（其他同學可重新檢舉）；若已確認釋出 → 撤銷該次違規
 ```
 
-檢舉狀態：`pending`（未達門檻）→ `escalated`（達門檻）→ `cleared`（回座）／`upheld`（逾時釋出）／`closed`（使用者離座）／`revoked`（館員撤銷）。歷史紀錄一律保留，只改狀態。
+資料庫中的座位狀態只有 `occupied`、`away`、`ended`；「可檢舉」= `away` 且 `away_since` 超過 60 分鐘，由後端即時計算（`is_overdue`），不另存狀態。系統**不會自動釋出**座位，釋出一律由館員確認。
+
+檢舉狀態：`pending`（已通知館員，等待處理）→ `cleared`（館員確認前回座）／`upheld`（館員確認並釋出）／`closed`（使用者離座）／`revoked`（館員撤銷）。同一筆座位紀錄同時只會有一筆 `pending` 檢舉。歷史紀錄一律保留，只改狀態。
 
 ## 4. 資料庫設計（ER）
 
@@ -71,6 +75,33 @@ ACTIVITY_LOG（user_id=座位擁有者, actor_id=執行者, session_id, seat_id�
 APP_META（state_version：即時更新用）
 ```
 
+### 討論室揪團
+
+```
+LIBRARY 1 ─── * DISCUSSION_ROOM 1 ─── * ROOM_BOOKING（mock_external 測試資料／group 成團後的申請）
+                     │ 1                       │ 0..1
+                     └── * GROUP_INVITATION 1 ─┘
+USERS 1 ─── * GROUP_INVITATION（organizer）       GROUP_INVITATION 1 ─── * GROUP_MEMBER * ─── 1 USERS
+GROUP_INVITATION 1 ─── 0..1 GROUP_CHAT 1 ─── * CHAT_MESSAGE * ─── 1 USERS（sender）
+```
+
+狀態：`recruiting`（招募中）→ `formed`（達最低人數，於加入當下自動成團並停止招募，不再接受加入、從揪團大廳消失）／`failed`（截止仍未達標，由排程處理）／`cancelled`（發起人取消）。「已結束」由 `ends_at` 推導，資料不刪除。
+場地：成團後建立 `room_booking`，狀態 `pending`（已成團，待確認場地預約）→ 館員 `confirmed`／`failed`。**成團不等於預約成功。**
+
+| 規則 | 後端邏輯（group_services.py） | 資料庫限制（schema.sql） |
+|---|---|---|
+| 不能重複加入 | `409 ALREADY_JOINED` | `UNIQUE (group_id, user_id)` |
+| 不超過最高人數 | `409 GROUP_FULL` | 觸發器 `trg_member_max_insert` / `_rejoin` |
+| 最低成團人數 ≥ 討論室最低報到人數（借用要點） | `422 ROOM_MIN_PEOPLE`；系統推薦只挑符合的討論室 | `discussion_room.min_people`、`trg_group_room_min_people` |
+| 達最低人數才成團、建群 | 加入交易內判斷人數後才成團 | `trg_group_formed_requires_min`、`trg_chat_requires_formed` |
+| 每個揪團一個群組 | — | `group_chat.group_id UNIQUE` |
+| 討論室不重複預約 | 發起前檢查、成團時再確認 | `trg_booking_no_overlap_*`、`trg_group_room_conflict` |
+| 只有成員能聊天 | `403 NOT_MEMBER` | `trg_message_member_only` |
+| 狀態不可倒退 | — | `trg_group_status_flow` |
+
+排程（`main.scheduler_loop` 每 5 秒）另外執行 `group_services.run_group_sweep()`：截止未成團、截止前 60 分鐘提醒、活動前 60 分鐘提醒；所有揪團動作執行前也會先 sweep。
+`notification` 新增可為 NULL 的 `link` 欄位（`db._migrate()` 會替既有資料庫補上），通知可直接連到揪團頁面。
+
 完整欄位見 [backend/app/schema.sql](../backend/app/schema.sql)。和企畫書的差異：
 
 - `USER` 命名為 `users`（`USER` 是 SQL 保留字）；新增 `password_hash`、`auth_provider`（預留 SSO）。
@@ -79,6 +110,7 @@ APP_META（state_version：即時更新用）
 - `REPORT` 新增 `threshold_reached` 與覆核欄位（`reviewed_by`、`reviewed_at`、`review_action`、`review_note`）。
 - `VIOLATION` 新增 `revoked_at`、`revoked_by`：撤銷不刪除。
 - 另建 `activity_log`（操作紀錄）、`notification`（站內通知）、`auth_token`、`app_meta`。
+- 圖書館管理員端：`REPORT` 新增 `reporter_note`、`processing_started_at`、`processing_by`、`released_at`；`SEAT` 新增 `floor`；`auth_token` 新增 `scope`（`user`／`staff`）。案件狀態由 `report.status` 與 `processing_started_at` 推導（待處理／處理中／已釋出／已結束）。
 
 ## 5. 三人分工建議
 
@@ -101,4 +133,4 @@ APP_META（state_version：即時更新用）
 | 3 | 後端 API、排程、管理員 API | 完成 |
 | 4 | 前端各頁面 | 完成 |
 | 5 | 前後端整合、錯誤處理、載入狀態、即時更新 | 完成 |
-| 6 | 測試 T1～T10 與修正、文件 | 完成（49 項自動化測試通過；前端以無頭瀏覽器走查） |
+| 6 | 測試 T1～T10 與修正、文件 | 完成（70 項自動化測試通過；前端以無頭瀏覽器走查） |

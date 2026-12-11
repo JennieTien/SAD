@@ -1,6 +1,6 @@
 """系統時鐘。所有時間判斷都由後端使用此模組計算。
 
-測試時可以呼叫 advance() 模擬時間流逝（例如暫離 31 分鐘），
+測試時可以呼叫 advance() 模擬時間流逝（例如暫離 61 分鐘），
 不需要真的等待。
 """
 from datetime import datetime, timedelta, timezone

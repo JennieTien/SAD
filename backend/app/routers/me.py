@@ -24,20 +24,20 @@ def me(user=Depends(get_current_user), conn=Depends(get_db)):
             "student_no_masked": mask_student_no(fresh["student_no"]),
             "role": fresh["role"],
             "auth_provider": fresh["auth_provider"],
+            "email": fresh["email"],
+            "email_verified_at": fresh["email_verified_at"],
             "violation_count": fresh["violation_count"],
             "created_at": fresh["created_at"],
         },
         "current_seat": services.my_current_seat(conn, fresh),
         "unread_notifications": unread,
         "rules": {"away_limit_minutes": config.AWAY_LIMIT_MINUTES,
-                  "return_deadline_minutes": config.RETURN_DEADLINE_MINUTES,
-                  "report_threshold": config.REPORT_THRESHOLD,
                   "demo_mode": config.DEMO_MODE},
     }
 
 
 SEAT_ACTIONS = ("sit", "away", "return", "leave", "switch", "auto_release", "admin_release",
-                "away_overdue", "flagged", "report_filed", "admin_revoke_report", "admin_confirm_report")
+                "away_overdue", "reported", "flagged", "report_filed", "admin_revoke_report", "admin_confirm_report")
 
 
 @router.get("/history")
@@ -64,7 +64,7 @@ def history(user=Depends(get_current_user), conn=Depends(get_db), limit: int = Q
 def my_reports(user=Depends(get_current_user), conn=Depends(get_db)):
     rows = conn.execute(
         """
-        SELECT r.report_id, r.session_id, r.created_at, r.status, r.threshold_reached,
+        SELECT r.report_id, r.session_id, r.created_at, r.status,
                r.review_action, r.review_note,
                s.seat_no, l.name AS library_name, l.library_id, ss.status AS session_status,
                (SELECT COUNT(*) FROM report r2 WHERE r2.session_id = r.session_id) AS total_reports
@@ -77,7 +77,7 @@ def my_reports(user=Depends(get_current_user), conn=Depends(get_db)):
         """,
         (user["user_id"],),
     ).fetchall()
-    return {"report_threshold": config.REPORT_THRESHOLD, "items": [dict(r) for r in rows]}
+    return {"items": [dict(r) for r in rows]}
 
 
 @router.get("/violations")

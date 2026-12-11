@@ -29,8 +29,54 @@ def init_db(path: str | None = None) -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        _migrate(conn)
     finally:
         conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """既有資料庫的增量欄位（CREATE TABLE IF NOT EXISTS 不會替舊資料表加欄位）。"""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(notification)").fetchall()}
+    if "link" not in cols:
+        # 通知可附帶站內連結（例如揪團詳情 #/groups/12）；NULL 代表沒有連結，舊通知不受影響
+        conn.execute("ALTER TABLE notification ADD COLUMN link TEXT")
+    user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "email" not in user_cols:
+        # 政大信箱（@g.nccu.edu.tw）；第一次以驗證碼登入時才寫入，NULL = 尚未驗證
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    if "email_verified_at" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email IS NOT NULL")
+    room_cols = {r[1] for r in conn.execute("PRAGMA table_info(discussion_room)").fetchall()}
+    if "min_people" not in room_cols:
+        # 討論室最低報到人數（借用要點規定）；舊資料預設 3 人（多數討論空間的規定），重新 seed 可換成各室實際值
+        conn.execute("ALTER TABLE discussion_room ADD COLUMN min_people INTEGER NOT NULL DEFAULT 3")
+    # 成團即停止招募：舊版觸發器允許加入已成團的揪團，換成新版（schema.sql 重新執行時會以新定義建立）
+    old_triggers = [r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN "
+        "('trg_member_group_open', 'trg_member_group_open_rejoin') AND sql LIKE '%''formed''%'").fetchall()]
+    if old_triggers:
+        for name in old_triggers:
+            conn.execute(f"DROP TRIGGER {name}")
+        conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    seat_cols = {r[1] for r in conn.execute("PRAGMA table_info(seat)").fetchall()}
+    if "floor" not in seat_cols:
+        conn.execute("ALTER TABLE seat ADD COLUMN floor TEXT")
+    token_cols = {r[1] for r in conn.execute("PRAGMA table_info(auth_token)").fetchall()}
+    if "scope" not in token_cols:
+        # 既有權杖都是學生端／館員後台的權杖
+        conn.execute("ALTER TABLE auth_token ADD COLUMN scope TEXT NOT NULL DEFAULT 'user'")
+    report_cols = {r[1] for r in conn.execute("PRAGMA table_info(report)").fetchall()}
+    for col, ddl in (("reporter_note", "TEXT"), ("processing_started_at", "TEXT"),
+                     ("processing_by", "INTEGER REFERENCES users(user_id)"), ("released_at", "TEXT")):
+        if col not in report_cols:
+            conn.execute(f"ALTER TABLE report ADD COLUMN {col} {ddl}")
+    if "released_at" not in report_cols:
+        # 舊資料：已確認釋出的檢舉以覆核時間作為釋出時間
+        conn.execute("UPDATE report SET released_at = reviewed_at WHERE status = 'upheld' AND released_at IS NULL")
+    # 已移除「待回座」狀態：舊資料庫中的待回座座位改回暫離中（檢舉保留，等待館員處理）
+    conn.execute("UPDATE seat_session SET status = 'away' WHERE status = 'flagged'")
+    conn.execute("UPDATE report SET status = 'pending' WHERE status = 'escalated'")
 
 
 def is_empty(conn: sqlite3.Connection) -> bool:
