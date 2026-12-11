@@ -104,6 +104,7 @@ python -m pytest -v
 電腦與手機連同一個 Wi-Fi，以 `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000` 啟動，手機開啟 `http://<電腦 IP>:8000`。
 
 - **掃描入座**（導覽列）：http 環境下瀏覽器不允許即時相機，請用「拍照辨識」；部署到 HTTPS 後即可直接開相機掃描。也可以直接用手機內建相機掃描 QR Code。
+- **產生座位 QR Code**：`python tools/make_seat_qr.py`（預設中正圖書館第一個空位；`--library commerce --seats 1 2`、`--all` 整館、`--base-url` 指定網址），輸出 PNG 與列印頁到 `tools/qr_out/`，需要 `pip install "qrcode[pil]"`。掃描並確認入座後會顯示「入座成功」，可直接暫離／返回座位／離座。
 - **加到主畫面**：iPhone Safari → 分享 → 加入主畫面；Android Chrome → 選單 → 加到主畫面。
 
 前端自動走查：見 [tools/frontend_check.py](tools/frontend_check.py) 開頭的說明。

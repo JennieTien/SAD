@@ -11,3 +11,4 @@ venv/
 .claude/settings.local.json
 tools/shots/
 .venv-fe/
+tools/qr_out/
