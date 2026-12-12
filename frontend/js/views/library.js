@@ -257,6 +257,7 @@ export async function mount(el, { state, params, navigate }) {
     if (usePlan()) {
       const sc = el.querySelector('#planScroll');
       enableDragPan(sc);
+      enablePinchZoom(sc);
       if (zoom === null) {
         applyZoom(defaultZoom(sc.clientWidth), { keepCenter: false });
         if (centerOnMine && mineHere) scrollToSeat(cur.seat_id, 'auto');
@@ -315,7 +316,7 @@ export async function mount(el, { state, params, navigate }) {
     // 分區圖：用「最寬的那一區」決定比例，四區的座位標記在畫面上一樣大
     const widest = curSection() ? Math.max(...sections().map((s) => s.width)) : viewPlan().width;
     const fit = (width - 4) / widest;
-    if (fit >= 1) return Math.min(fit, ZOOMS[ZOOMS.length - 1]);
+    if (fit >= 1) return Math.min(fit, AUTO_ZOOM_MAX);
     return width >= 700 && fit >= 0.5 ? fit : 1;
   }
   function applyZoom(z, { keepCenter = true } = {}) {
@@ -339,6 +340,59 @@ export async function mount(el, { state, params, navigate }) {
     if (label) label.textContent = `${Math.round(z * 100)}%`;
     el.querySelector('[data-zoom="in"]')?.toggleAttribute('disabled', z >= ZOOMS[ZOOMS.length - 1] - 0.001);
     el.querySelector('[data-zoom="out"]')?.toggleAttribute('disabled', z <= ZOOMS[0] + 0.001);
+  }
+  // 以畫面上某一點（相對 sc 左上角）為中心縮放：那一點下方的平面圖位置保持不動
+  function zoomAt(z, x, y) {
+    const sc = el.querySelector('#planScroll');
+    if (!sc || zoom === null) return;
+    z = Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], z));
+    const px = (sc.scrollLeft + x) / zoom;
+    const py = (sc.scrollTop + y) / zoom;
+    applyZoom(z, { keepCenter: false });
+    sc.scrollLeft = px * z - x;
+    sc.scrollTop = py * z - y;
+  }
+  // 手機兩指捏合縮放（同時可平移）＋ 觸控板捏合／Ctrl+滾輪。每次重畫都是新元素，事件不會累積。
+  function enablePinchZoom(sc) {
+    let pinch = null;      // { dist, z, px, py }：開始時兩指距離、比例、兩指中點下的平面圖座標
+    let pending = null;
+    let raf = 0;
+    const mid = (t) => {
+      const r = sc.getBoundingClientRect();
+      return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top };
+    };
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+    const flush = () => {
+      raf = 0;
+      if (!pending || !pinch) return;
+      const { x, y, d } = pending;
+      const z = Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], pinch.z * d / pinch.dist));
+      applyZoom(z, { keepCenter: false });
+      sc.scrollLeft = pinch.px * z - x;   // 讓一開始捏住的那一點跟著手指走
+      sc.scrollTop = pinch.py * z - y;
+    };
+    sc.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 2 || zoom === null) return;
+      const m = mid(e.touches);
+      pinch = { dist: dist(e.touches), z: zoom, px: (sc.scrollLeft + m.x) / zoom, py: (sc.scrollTop + m.y) / zoom };
+      e.preventDefault();
+    }, { passive: false });
+    sc.addEventListener('touchmove', (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      pending = { ...mid(e.touches), d: dist(e.touches) };
+      if (!raf) raf = requestAnimationFrame(flush);
+    }, { passive: false });
+    const end = (e) => { if (e.touches.length < 2) { pinch = null; pending = null; } };
+    sc.addEventListener('touchend', end);
+    sc.addEventListener('touchcancel', end);
+    // 觸控板捏合在瀏覽器裡會變成 ctrlKey 的 wheel 事件
+    sc.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const r = sc.getBoundingClientRect();
+      zoomAt(zoom * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
   }
   function scrollToSeat(seatId, behavior = 'smooth') {
     const sc = el.querySelector('#planScroll');
@@ -446,7 +500,8 @@ export async function mount(el, { state, params, navigate }) {
 }
 
 // ---------------------------------------------------------------- 平面圖
-const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.25, 1.6, 2];
+const ZOOMS = [0.3, 0.45, 0.6, 0.8, 1, 1.25, 1.6, 2, 2.5, 3];
+const AUTO_ZOOM_MAX = 2;   // 一開始自動符合寬度最多放到 200%；「全圖」、按鈕、手勢可到 300%
 // 座位標記大小（原圖像素）：盡量大方便點選，但不能和相鄰座位重疊。
 // 多數座位間距 22px → 20px；少數靠很近的（最近 16px）自動縮小，保留 2px 間隙。
 const MARKER_MAX = 20;
