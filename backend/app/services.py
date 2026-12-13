@@ -101,12 +101,13 @@ def _end_session(conn, session, reason, *, actor_id, now, report_status="closed"
 # ---------------------------------------------------------------------------
 
 def _away_limit_iso(now):
+    """away_since 早於此時間（嚴格小於）＝ 暫離「超過」AWAY_LIMIT_MINUTES。"""
     return clock.iso(now - timedelta(minutes=config.AWAY_LIMIT_MINUTES))
 
 
 def needs_sweep(conn, now=None) -> bool:
     row = conn.execute(
-        "SELECT 1 FROM seat_session WHERE status = 'away' AND overdue_notified = 0 AND away_since <= ? LIMIT 1",
+        "SELECT 1 FROM seat_session WHERE status = 'away' AND overdue_notified = 0 AND away_since < ? LIMIT 1",
         (_away_limit_iso(now or clock.now()),),
     ).fetchone()
     return row is not None
@@ -121,7 +122,7 @@ def sweep(conn, now=None) -> dict:
     now = now or clock.now()
     result = {"overdue_marked": 0}
     overdue = conn.execute(
-        SESSION_SELECT + " WHERE ss.status = 'away' AND ss.overdue_notified = 0 AND ss.away_since <= ?",
+        SESSION_SELECT + " WHERE ss.status = 'away' AND ss.overdue_notified = 0 AND ss.away_since < ?",
         (_away_limit_iso(now),),
     ).fetchall()
     for s in overdue:
@@ -178,7 +179,7 @@ def describe_session(row, *, now, viewer_id=None, viewer_role="student", i_repor
             away_since=row["away_since"],
             away_elapsed_seconds=max(0, elapsed),
             away_remaining_seconds=max(0, limit - elapsed),
-            is_overdue=elapsed >= limit,
+            is_overdue=elapsed > limit,          # 「超過」60 分鐘：剛好 60:00 還不行，60:01 起可檢舉
         )
     info["can_report"] = (
         viewer_role == "student"
@@ -240,7 +241,7 @@ def library_summaries(conn, now=None) -> list[dict]:
     empty = {"occupied": 0, "away": 0, "overdue": 0, "reported": 0}
     for lib_id, status, overdue, reported, cnt in conn.execute(
         """
-        SELECT s.library_id, ss.status, (ss.status = 'away' AND ss.away_since <= ?) AS overdue,
+        SELECT s.library_id, ss.status, (ss.status = 'away' AND ss.away_since < ?) AS overdue,
                EXISTS (SELECT 1 FROM report r WHERE r.session_id = ss.session_id AND r.status = 'pending') AS reported,
                COUNT(*)
         FROM seat_session ss JOIN seat s ON s.seat_id = ss.seat_id
@@ -514,8 +515,9 @@ def file_report(conn, user, session_id, note=None) -> dict:
         if s["status"] != "away":
             raise ApiError(422, "NOT_AWAY", "此座位目前有人使用，並非暫離狀態")
         elapsed = (now - clock.parse(s["away_since"])).total_seconds()
-        if elapsed < config.AWAY_LIMIT_MINUTES * 60:
-            remain = int(config.AWAY_LIMIT_MINUTES * 60 - elapsed)
+        if elapsed <= config.AWAY_LIMIT_MINUTES * 60:
+            # 距離「超過 60 分鐘」還要幾秒（剛好 60:00 時還需 1 秒）
+            remain = int(config.AWAY_LIMIT_MINUTES * 60 - elapsed) + 1
             raise ApiError(422, "NOT_OVERDUE",
                            f"暫離尚未超過 {config.AWAY_LIMIT_MINUTES} 分鐘，還需 {remain // 60} 分 {remain % 60} 秒才能檢舉",
                            remaining_seconds=remain)

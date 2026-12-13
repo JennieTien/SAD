@@ -133,9 +133,10 @@ python -m pytest -v
 
 | 測試 | 內容 | 結果 |
 |---|---|---|
-| `test_report_at_59_59_is_rejected_with_1_second_left` | 暫離 59:59：座位圖 `can_report=false`、剩 1 秒；檢舉 `422 NOT_OVERDUE`、`remaining_seconds=1` | 通過 |
-| `test_seat_view_sweep_and_report_agree_at_60_00_and_60_01`（2 種） | 60:00 與 60:01：座位圖、背景排程、檢舉 API 三條路徑判斷一致（皆為可檢舉） | 通過 |
-| `test_sweep_boundary_and_no_duplicate_overdue_notice` | 59:59 排程不標記、60:00 標記；之後再跑不會重複通知 | 通過 |
+| `test_report_at_59_59_is_rejected_with_2_seconds_left` | 暫離 59:59：座位圖 `can_report=false`、倒數剩 1 秒；檢舉 `422 NOT_OVERDUE`、`remaining_seconds=2`（距離 60:01） | 通過 |
+| `test_exactly_60_00_is_not_yet_reportable_on_any_path` | 剛好 60:00：座位圖、背景排程、檢舉 API、館別「可檢舉」統計都判定**尚未超時**；檢舉回 `422`、還需 1 秒 | 通過 |
+| `test_60_01_is_reportable_on_every_path` | 60:01：三條路徑都判定可檢舉，檢舉成功 | 通過 |
+| `test_sweep_boundary_and_no_duplicate_overdue_notice` | 60:00 排程不標記、60:01 標記；之後再跑不會重複通知 | 通過 |
 | `test_away_again_restarts_the_timer` | 暫離 → 回座 → 再暫離，計時從第二次暫離重新開始 | 通過 |
 | `test_overdue_then_return_then_away_needs_full_hour_again` | 超時後回座再暫離，需重新滿 60 分鐘；第二次超時再通知一次 | 通過 |
 | `test_code_valid_at_9_59_expired_at_10_00` | 驗證碼 9:59 可用、10:00 失效 | 通過 |
@@ -175,7 +176,7 @@ python -m pytest -v
 | 2 | 中（擴充性） | 中正館 1,308 個座位，`GET /api/libraries/{id}/seats` 單次約 30 ms；100 人同時請求時平均 5.4 秒、p95 7.5 秒（CPU／GIL 排隊）。前端每次收到 SSE `change` 都在 250 ms 後**所有人同時**重抓，尖峰時段會放大這個問題 | `tools/load_test.py`、`tests/test_seat_cache.py` | **已修正**（2026-12-13）：座位圖共用快取＋前端隨機延遲、背景分頁不重抓，見下方「效能」 |
 | 3 | 中（部署） | `Dockerfile` 預設 `DEMO_MODE=1`；照 README 的 `docker run` 指令部署會開放測試帳號登入與快轉工具 | 閱讀 Dockerfile | **已修正**（2026-12-13）：映像檔預設 `DEMO_MODE=0`，展示需明確 `-e DEMO_MODE=1`；示範模式啟動時 log 顯示警告 |
 | 4 | 中（部署） | 限流以 `request.client.host` 判斷 IP。照 README 的 Nginx 設定（未設定 `X-Forwarded-For`）部署時，所有人都會是 `127.0.0.1`：全校共用「每小時 20 次寄驗證碼」與「館員端錯 5 次鎖定」 | 實測 uvicorn 代理標頭（見下方） | **已修正**（2026-12-13）：README 的 Nginx 設定加上 `X-Forwarded-For $remote_addr`，後端只聽 127.0.0.1；Docker 說明 `FORWARDED_ALLOW_IPS` 與只綁 127.0.0.1 |
-| 5 | 低（規格） | 規格寫「暫離**超過** 60 分鐘才可檢舉」，程式在剛好 60:00 就允許（`>=`）。三條判斷路徑彼此一致，只是和文字有一秒差異 | `test_seat_view_sweep_and_report_agree_at_60_00_and_60_01` | 待組內決定 |
+| 5 | 低（規格） | 規格寫「暫離**超過** 60 分鐘才可檢舉」，程式在剛好 60:00 就允許（`>=`）。三條判斷路徑彼此一致，只是和文字有一秒差異 | `test_exactly_60_00_is_not_yet_reportable_on_any_path` | **已修正**（2026-12-13）：依規格改為嚴格「超過」，60:01 起才可檢舉；座位圖、背景排程、館別統計、檢舉 API 一致 |
 
 ### 問題 4 的驗證（反向代理後的使用者 IP）
 

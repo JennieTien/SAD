@@ -48,25 +48,47 @@ def seat_view(client, h, seat_id):
 
 # ---------------------------------------------------------------- 暫離 60 分鐘邊界
 
-def test_report_at_59_59_is_rejected_with_1_second_left(client, users, free_seat):
+def test_report_at_59_59_is_rejected_with_2_seconds_left(client, users, free_seat):
     seat = free_seat()
     sid = away_session(client, users["A"], seat)
     clock.advance(seconds=LIMIT - 1)
     view = seat_view(client, users["B"], seat)
     assert view["is_overdue"] is False and view["can_report"] is False
-    assert view["away_remaining_seconds"] == 1
+    assert view["away_remaining_seconds"] == 1        # 倒數：距離 60:00 還有 1 秒
+    res = client.post("/api/reports", json={"session_id": sid}, headers=users["B"])
+    assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_OVERDUE"
+    assert res.json()["error"]["remaining_seconds"] == 2   # 距離「超過 60 分鐘」（60:01）還要 2 秒
+
+
+def test_exactly_60_00_is_not_yet_reportable_on_any_path(client, users, conn, free_seat):
+    """規格：暫離「超過」60 分鐘才可檢舉。剛好 60:00 時，座位圖、背景排程、檢舉 API 都必須判定為尚未超時。"""
+    seat = free_seat()
+    sid = away_session(client, users["A"], seat)
+    clock.advance(seconds=LIMIT)
+    view = seat_view(client, users["B"], seat)
+    assert view["is_overdue"] is False and view["can_report"] is False and view["away_remaining_seconds"] == 0
+    lib = next(l for l in client.get("/api/libraries", headers=users["B"]).json()["libraries"]
+               if any(s["seat_id"] == seat for s in
+                      client.get(f"/api/libraries/{l['library_id']}/seats", headers=users["B"]).json()["seats"]))
+    sweep_once()
+    assert notified(conn, sid) == 0
     res = client.post("/api/reports", json={"session_id": sid}, headers=users["B"])
     assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_OVERDUE"
     assert res.json()["error"]["remaining_seconds"] == 1
+    assert "0 分 1 秒" in res.json()["error"]["message"]
+    # 館別統計的「可檢舉」也不能把這筆算進去
+    after = next(l for l in client.get("/api/libraries", headers=users["B"]).json()["libraries"]
+                 if l["library_id"] == lib["library_id"])
+    clock.advance(seconds=1)
+    later = next(l for l in client.get("/api/libraries", headers=users["B"]).json()["libraries"]
+                 if l["library_id"] == lib["library_id"])
+    assert later["away_overdue"] == after["away_overdue"] + 1
 
 
-@pytest.mark.parametrize("extra", [0, 1])
-def test_seat_view_sweep_and_report_agree_at_60_00_and_60_01(client, users, conn, free_seat, extra):
-    """座位圖（can_report）、背景排程（sweep）、檢舉 API 三條路徑在邊界上的判斷必須一致。
-    目前實作：剛好 60:00 就視為超時（>=）。規格寫「超過 60 分鐘」，見測試報告的說明。"""
+def test_60_01_is_reportable_on_every_path(client, users, conn, free_seat):
     seat = free_seat()
     sid = away_session(client, users["A"], seat)
-    clock.advance(seconds=LIMIT + extra)
+    clock.advance(seconds=LIMIT + 1)
     view = seat_view(client, users["B"], seat)
     assert view["is_overdue"] is True and view["can_report"] is True and view["away_remaining_seconds"] == 0
     sweep_once()
@@ -77,10 +99,10 @@ def test_seat_view_sweep_and_report_agree_at_60_00_and_60_01(client, users, conn
 
 def test_sweep_boundary_and_no_duplicate_overdue_notice(client, users, conn, free_seat):
     sid = away_session(client, users["A"], free_seat())
-    clock.advance(seconds=LIMIT - 1)
+    clock.advance(seconds=LIMIT)                      # 剛好 60:00：還沒超過
     sweep_once()
     assert notified(conn, sid) == 0
-    clock.advance(seconds=1)
+    clock.advance(seconds=1)                          # 60:01
     sweep_once()
     assert notified(conn, sid) == 1
     clock.advance(minutes=30)
@@ -98,7 +120,7 @@ def test_away_again_restarts_the_timer(client, users, free_seat):
     clock.advance(seconds=120)          # 第一次暫離起算已超過 60 分鐘，但第二次只過了 2 分鐘
     res = client.post("/api/reports", json={"session_id": sid}, headers=users["B"])
     assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_OVERDUE"
-    assert res.json()["error"]["remaining_seconds"] == LIMIT - 120
+    assert res.json()["error"]["remaining_seconds"] == LIMIT - 120 + 1
 
 
 def test_overdue_then_return_then_away_needs_full_hour_again(client, users, conn, free_seat):
@@ -112,6 +134,9 @@ def test_overdue_then_return_then_away_needs_full_hour_again(client, users, conn
     assert seat_view(client, users["B"], seat)["can_report"] is False
     assert notified(conn, sid) == 0                   # 再暫離時已重設
     clock.advance(seconds=LIMIT)
+    sweep_once()
+    assert notified(conn, sid) == 0                   # 第二次暫離剛好 60:00，還沒超過
+    clock.advance(seconds=1)
     sweep_once()
     assert notified(conn, sid) == 1
     assert len(overdue_notes(client, users["A"])) == 2   # 第二次超時會再通知一次

@@ -127,7 +127,7 @@ def test_T3_not_overdue(client, users, conn, free_seat):
     sid = overdue_away_session(client, users, free_seat, "A", minutes=20)
     res = report(client, users["B"], sid)
     assert res.status_code == 422 and res.json()["error"]["code"] == "NOT_OVERDUE"
-    expected = (config.AWAY_LIMIT_MINUTES - 20) * 60
+    expected = (config.AWAY_LIMIT_MINUTES - 20) * 60 + 1    # 到「超過 60 分鐘」為止
     assert expected - 10 <= res.json()["error"]["remaining_seconds"] <= expected
     assert conn.execute("SELECT COUNT(*) FROM report WHERE session_id = ?", (sid,)).fetchone()[0] == 0
 
