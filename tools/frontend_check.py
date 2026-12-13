@@ -200,7 +200,7 @@ with sync_playwright() as p:
     ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
     p2 = ctx2.new_page()
     p2.goto(BASE + "/#/login")
-    p2.wait_for_selector("#loginForm")
+    p2.wait_for_selector("#emailForm")
     axe(p2, "登入頁")
     p2.screenshot(path=str(OUT / "m-login.png"), full_page=True)
 
@@ -384,6 +384,7 @@ with sync_playwright() as p:
     # 逐區：標記數、只列同樓層的區域分頁、狀態合計；所有區預設縮放相同且顯示編號
     zcounts, zzooms = [0, 0, 0, 0], set()
     for sec in zsecs:
+        p3.goto("about:blank")   # 只改 hash 時舊畫面還在，會數到上一區的座位
         p3.goto(BASE + f"/#/libraries/{zz['library_id']}?section={sec['id']}")
         p3.wait_for_selector(".plan .pseat")
         n = p3.locator(".plan .pseat").count()
@@ -473,6 +474,7 @@ with sync_playwright() as p:
         axe(p3, f"{short}選擇樓層與區域（桌機）")
         scounts, szooms, bad = [0, 0, 0, 0], set(), []
         for sec in ssecs:
+            p3.goto("about:blank")
             p3.goto(BASE + f"/#/libraries/{so['library_id']}?section={sec['id']}")
             p3.wait_for_selector(".plan .pseat")
             n = p3.locator(".plan .pseat").count()

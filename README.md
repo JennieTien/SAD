@@ -97,7 +97,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**149 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）與其他規則。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**206 passed、11 xfailed**（共 217 項），涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）、邊界值與安全性（`tests/test_extra_*.py`）與其他規則；11 項 xfailed 為已知 bug 的重現測試。另有壓力測試 `tools/load_test.py` 與瀏覽器 XSS 檢查 `tools/xss_check.py`。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ### 手機測試
 

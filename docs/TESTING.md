@@ -11,9 +11,11 @@ python -m pytest -v
 - 時間相關測試使用 `clock.advance(minutes=...)` 模擬時間經過，不需要真的等待。
 - 排程測試直接呼叫背景排程使用的 `sweep_once()`，**不經過任何 API 請求**，證明逾時釋出不依賴使用者開啟網頁。
 
-最近一次結果：**127 passed**（`test_acceptance.py` 50 項、`test_member_a.py` 21 項、`test_groups.py` 37 項、`test_email_auth.py` 19 項）。
+最近一次結果（2026-12-12）：**206 passed, 11 xfailed**，共 217 項（`test_acceptance.py` 52、`test_groups.py` 41、`test_member_a.py` 22、`test_email_auth.py` 19、`test_staff.py` 15、`test_extra_boundaries.py` 29、`test_extra_security.py` 39）。
 
-> `test_away_timer_is_server_side_and_survives_reload` 偶爾會差 1 秒而失敗（測試期間真實時鐘跨過整秒），與功能無關，單獨重跑即通過。
+11 項 xfailed 是**已知 bug 的重現測試**（見下方「已知問題」），以 `xfail(strict=True)` 標記：修好之後這些測試會變成 XPASS 並讓 pytest 失敗，提醒移除標記。
+
+> `test_away_timer_is_server_side_and_survives_reload` 偶爾會差 1 秒而失敗（測試期間真實時鐘跨過整秒），與功能無關，單獨重跑即通過。新的邊界測試（`test_extra_boundaries.py`）改用凍結時鐘，沒有這個問題。
 
 ## 驗收測試對照（企畫書第十五章）
 
@@ -125,6 +127,76 @@ python -m pytest -v
 | `test_password_login_only_in_demo_mode` | `DEMO_MODE=0` 時密碼登入 403 |
 | `test_cannot_create_admin_and_email_is_unique` | 只會建立學生帳號；信箱唯一 |
 
+## 邊界值（`test_extra_boundaries.py`）
+
+時鐘凍結（`clock.now` 固定，只隨 `clock.advance` 前進），可精確測到一秒之差。
+
+| 測試 | 內容 | 結果 |
+|---|---|---|
+| `test_report_at_59_59_is_rejected_with_1_second_left` | 暫離 59:59：座位圖 `can_report=false`、剩 1 秒；檢舉 `422 NOT_OVERDUE`、`remaining_seconds=1` | 通過 |
+| `test_seat_view_sweep_and_report_agree_at_60_00_and_60_01`（2 種） | 60:00 與 60:01：座位圖、背景排程、檢舉 API 三條路徑判斷一致（皆為可檢舉） | 通過 |
+| `test_sweep_boundary_and_no_duplicate_overdue_notice` | 59:59 排程不標記、60:00 標記；之後再跑不會重複通知 | 通過 |
+| `test_away_again_restarts_the_timer` | 暫離 → 回座 → 再暫離，計時從第二次暫離重新開始 | 通過 |
+| `test_overdue_then_return_then_away_needs_full_hour_again` | 超時後回座再暫離，需重新滿 60 分鐘；第二次超時再通知一次 | 通過 |
+| `test_code_valid_at_9_59_expired_at_10_00` | 驗證碼 9:59 可用、10:00 失效 | 通過 |
+| `test_resend_at_59s_rejected_at_60s_allowed` | 59 秒重寄 429（`retry_after=1`）、60 秒可重寄 | 通過 |
+| `test_staff_lockout_lifts_after_10_minutes` | 館員端錯 5 次鎖定，9:59 仍鎖定、10:00 解除 | 通過 |
+| `test_login_token_expires_after_ttl` | 登入權杖 11:59:59 有效、12:00:00 失效 | 通過 |
+| `test_weird_qr_tokens_are_404_not_500`（7 種） | 空白、5000 字、SQL 字串、路徑穿越、中文、HTML、`%00` → 404／422，不會 500 | 通過 |
+| `test_sit_with_missing_or_wrong_type_qr`（5 種） | 缺少 `qr_token`、空字串、null、數字、陣列 → 4xx | 通過 |
+| `test_group_date_last_bookable_day_ok_next_day_rejected` | 可預約範圍最後一天可以、隔天 422 | 通過 |
+| `test_group_end_not_after_start_rejected`（3 種） | 結束早於／等於開始、跨午夜 → 422 | 通過 |
+| `test_group_member_range`（3 種） | 最低＝上限可以；最低 > 上限、最低 1 人 → 422 | 通過 |
+
+## 安全性（`test_extra_security.py`）
+
+| 測試 | 內容 | 結果 |
+|---|---|---|
+| `test_production_mode_disables_all_demo_features` | `DEMO_MODE=0`：快轉、重建資料、測試帳號登入、密碼登入全部拒絕；`/api/auth/methods` 回報關閉 | 通過 |
+| `test_dev_tools_require_admin_even_in_demo_mode` | 示範模式下學生呼叫示範工具 403、未登入 401 | 通過 |
+| `test_login_cookie_flags` / `test_staff_cookie_flags`（各 2 種） | Cookie 有 `HttpOnly`、`SameSite=Lax`；`COOKIE_SECURE=1` 才有 `Secure` | 通過 |
+| `test_state_changing_api_rejects_get` | 寫入類 API 不接受 GET（避免跨站連結觸發） | 通過 |
+| `test_cannot_mark_other_users_notification_read` | 不能把別人的通知標為已讀（404），也看不到 | 通過 |
+| `test_students_cannot_reach_admin_or_staff_data` | 學生呼叫館員 API 403、管理員端 API 401 | 通過 |
+| `test_qr_tokens_not_exposed_to_students` | 學生的館別與座位圖 API 不含 `qr_token`、不含他人姓名學號（只有館員 API 有） | 通過 |
+| `test_qr_lookup_does_not_leak_owner_identity` | 用 QR 查座位不會看到使用者是誰 | 通過 |
+| `test_lobby_search_injection`（7 種） | 搜尋字串含 SQL、`%`、`_`、HTML、emoji → 200，資料表完好 | 通過 |
+| `test_numeric_params_reject_injection`（5 種） | 數字參數放入 SQL 字串 → 404／422 | 通過 |
+| `test_bad_dates_are_422_not_500`（4 種） | 不合法日期 → 422 | 通過 |
+| `test_xss_payload_stored_verbatim_and_returned_as_json` | 後端原樣保存、以 JSON 回傳；畫面跳脫由前端負責（見 `tools/xss_check.py`） | 通過 |
+| `test_huge_integer_ids_are_4xx_not_500`（11 種） | **已知 bug**：超過 64 位元的整數 ID → 500 | xfail |
+
+## 已知問題
+
+| # | 嚴重度 | 問題 | 重現 | 狀態 |
+|---|---|---|---|---|
+| 1 | 低 | 整數 ID／參數超過 SQLite 64 位元範圍（例如 `99999999999999999999`）時，`sqlite3` 拋出 `OverflowError`，回傳純文字 500，不是統一的 `{"error": …}` 格式。影響 11 個 API（`/api/groups?library_id=`、`/api/groups/{id}`、`/api/sessions/{id}/away`、`/api/reports` 等） | `test_huge_integer_ids_are_4xx_not_500` | 未修正 |
+| 2 | 中（擴充性） | 中正館 1,308 個座位，`GET /api/libraries/{id}/seats` 單次約 30 ms；100 人同時請求時平均 5.4 秒、p95 7.5 秒（CPU／GIL 排隊）。前端每次收到 SSE `change` 都在 250 ms 後**所有人同時**重抓，尖峰時段會放大這個問題 | `tools/load_test.py` | 未修正 |
+| 3 | 中（部署） | `Dockerfile` 預設 `DEMO_MODE=1`；照 README 的 `docker run` 指令部署會開放測試帳號登入與快轉工具 | 閱讀 Dockerfile | 未修正 |
+| 4 | 中（部署） | 限流以 `request.client.host` 判斷 IP。照 README 的 Nginx 設定（未設定 `X-Forwarded-For`）部署時，所有人都會是 `127.0.0.1`：全校共用「每小時 20 次寄驗證碼」與「館員端錯 5 次鎖定」 | 程式碼審查，未實際架設 Nginx 驗證 | 未修正 |
+| 5 | 低（規格） | 規格寫「暫離**超過** 60 分鐘才可檢舉」，程式在剛好 60:00 就允許（`>=`）。三條判斷路徑彼此一致，只是和文字有一秒差異 | `test_seat_view_sweep_and_report_agree_at_60_00_and_60_01` | 待組內決定 |
+
+## 效能、併發與 SSE（`tools/load_test.py`）
+
+獨立腳本，不在 pytest 預設執行。以獨立資料庫啟動後端後執行（說明見檔案開頭）。
+
+最近一次結果（2026-12-12，本機 Windows、單一 worker、100 位壓測使用者、100 條 SSE）：
+
+| 項目 | 結果 |
+|---|---|
+| 基準：單人讀中正座位圖 | 平均 30 ms、p95 48 ms |
+| 100 人同時搶同一座位 | 恰好 1 人成功、99 人 `409 SEAT_TAKEN` |
+| 100 人同時完整流程（看館 → 座位圖 → 入座 → 暫離 → 回座 → 離座） | 0 個錯誤；座位圖平均 5.4 s／p95 7.5 s、入座平均 1.5 s／p95 3.3 s，全部完成 22 秒 |
+| SSE 100 條連線 | 100 條都收到更新；延遲平均 0.75 s、最大 1.05 s（每秒輪詢一次） |
+| SSE 100 條開著時讀座位圖 | 平均 31 ms，SSE 本身不拖慢 API |
+| 資料庫不變條件 | 一人兩席 0、一位兩人 0；全程沒有 `database is locked` |
+
+## 前端 XSS（`tools/xss_check.py`）
+
+把 `<img src=x onerror=alert(1)>`、`"><svg onload=alert(2)>`、`</textarea><script>alert(3)</script>` 寫入姓名、揪團名稱、說明、聊天訊息、檢舉補充說明、館員釋出原因、場地預約編號與備註，再用 Edge 開啟 17 個頁面（學生、館員後台、管理員端）。
+
+最近一次結果（2026-12-12）：**17 / 17 通過**，沒有任何 alert、沒有產生注入元素，攻擊字串以純文字顯示。
+
 ## 前端走查（無頭 Edge 瀏覽器）
 
 開發環境沒有 Node.js，因此沒有前端單元測試。以下流程使用無頭 Edge 截圖，對真實後端逐步點擊操作：
@@ -150,7 +222,7 @@ python -m pytest -v
 
 `tools/frontend_check.py` 用真的瀏覽器對執行中的後端逐步操作，並以 axe-core（Lighthouse Accessibility 使用的引擎）檢查無障礙。執行方式見檔案開頭說明。完整的前端測試案例表見 [FRONTEND.md §4](FRONTEND.md#4-前端測試案例表)。
 
-最近一次結果：**41 / 41 通過**（2026-12-03，手機 390×844 與桌機 1366×900）。
+最近一次結果：**89 / 89 通過**（2026-12-12，手機 390×844 與桌機 1366×900）。2026-12-12 修正腳本兩處：登入頁表單改名為 `#emailForm`；逐區檢查改為先載入空白頁，避免只改 hash 時數到上一區的座位。
 
 | 項目 | 結果 |
 |---|---|
@@ -181,3 +253,14 @@ python -m pytest -v
 - [ ] 重新整理頁面後暫離倒數不歸零
 - [ ] 兩個視窗同時點同一個空位的「確認入座」，只有一人成功，另一人看到「此座位剛剛已被其他同學使用」
 - [ ] 館員撤銷誤檢舉後，A 收到「誤檢舉已撤銷」通知
+
+### 手機與真機（無法自動化）
+
+- [ ] iPhone Safari：HTTP 下「拍照辨識」可入座；HTTPS 下可直接開相機掃描
+- [ ] Android Chrome：同上；拒絕相機權限時顯示中文說明並可改用拍照辨識
+- [ ] 用手機內建相機掃座位 QR Code → 開啟系統並導向入座確認
+- [ ] 加到主畫面後以全螢幕開啟、圖示正確
+- [ ] 390px 寬度下所有頁面沒有水平捲動，按鈕可點
+- [ ] 開啟飛航模式 10 秒再關閉：畫面在 20 秒內自動同步（SSE 重連或定時同步）
+- [ ] 手機鎖屏 5 分鐘後回來，暫離倒數仍正確
+- [ ] 深色模式下座位四種狀態仍可分辨（顏色＋文字＋邊框）
