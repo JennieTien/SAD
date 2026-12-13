@@ -210,6 +210,9 @@ def test_T4_reaching_min_forms_group_and_chat(client, who, conn, make_group):
     assert g["recruitment_open"] is False                          # 成團即停止招募
     assert g["has_chat"] and chats(conn, gid) == 1
     assert [m["name"] for m in g["members"]] == ["測試學生 A", "測試學生 B", "測試學生 C"]
+    # 成員名單附學號（信箱 @ 前面），但不外流信箱
+    assert [m["student_id"] for m in g["members"]] == ["113000001", "113000002", "113000003"]
+    assert all("email" not in m and "student_no" not in m for m in g["members"])
     # 成團 ≠ 預約成功
     assert g["venue"]["status"] == "pending" and g["venue"]["label"] == "已成團，待確認場地預約"
     b = conn.execute("SELECT * FROM room_booking WHERE group_id = ?", (gid,)).fetchone()
@@ -630,3 +633,12 @@ def test_concurrent_join_last_spot(client, who, make_group):
         assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
         assert {r.json().get("error", {}).get("code") for r in results} == {None, "GROUP_FORMED"}
         assert client.get(f"/api/groups/{gid}", headers=who("C")).json()["member_count"] == 3
+
+
+def test_member_student_id_comes_from_email(client, who, conn, make_group):
+    gid = make_group().json()["group_id"]
+    conn.execute("UPDATE users SET email = '113999888@g.nccu.edu.tw' WHERE student_no = '113000001'")
+    conn.commit()
+    g = client.get(f"/api/groups/{gid}", headers=who("A")).json()
+    assert g["members"][0]["student_id"] == "113999888"
+    assert all("email" not in m for m in g["member_history"])

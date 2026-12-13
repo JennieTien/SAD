@@ -83,6 +83,7 @@ export async function mount(el, { state, params }) {
       <h2 class="card-title">群組成員（${g.members.length}）</h2>
       <ul class="member-list">${g.members.map((m) => `
         <li>${avatar(m.name)}<div><strong>${esc(m.name)}</strong>${m.user_id === state.me.user.user_id ? ' <span class="small muted">（我）</span>' : ''}
+          ${m.student_id ? `<div class="member-sid">${esc(m.student_id)}</div>` : ''}
           <div class="small muted">${m.member_role === 'organizer' ? '發起人・' : ''}${fmtDateTime(m.joined_at)} 加入</div></div>
           ${m.member_role === 'organizer' ? pill('發起人', 'info') : ''}</li>`).join('')}
       </ul></section>`;

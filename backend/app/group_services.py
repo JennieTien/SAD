@@ -761,6 +761,15 @@ def cancel_group(conn, user, group_id) -> dict:
 # 查詢
 # ---------------------------------------------------------------------------
 
+def _member_info(row) -> dict:
+    """成員資料：學號取政大信箱 @ 前面的部分；尚未綁定信箱的帳號用註冊時的學號。信箱本身不外流。"""
+    m = dict(row)
+    email = m.pop("email", None)
+    student_no = m.pop("student_no", None) or ""
+    m["student_id"] = email.split("@")[0] if email else student_no.split("@")[0]
+    return m
+
+
 def get_group(conn, viewer, group_id) -> dict:
     now = clock.now()
     g = _get_group_row(conn, group_id, viewer["user_id"])
@@ -770,11 +779,13 @@ def get_group(conn, viewer, group_id) -> dict:
     # 成員名單只給成員與館員看；其他同學只看到人數與發起人
     if info["me"]["is_member"] or viewer["role"] == "admin":
         rows = conn.execute(
-            "SELECT m.user_id, m.joined_at, m.member_status, m.member_role, m.left_at, u.name "
+            "SELECT m.user_id, m.joined_at, m.member_status, m.member_role, m.left_at, u.name, "
+            "u.email, u.student_no "
             "FROM group_member m JOIN users u ON u.user_id = m.user_id WHERE m.group_id = ? "
             "ORDER BY m.member_role = 'organizer' DESC, m.joined_at, m.id", (group_id,)).fetchall()
-        info["members"] = [dict(r) for r in rows if r["member_status"] == "joined"]
-        info["member_history"] = [dict(r) for r in rows]
+        members = [_member_info(r) for r in rows]
+        info["members"] = [m for m in members if m["member_status"] == "joined"]
+        info["member_history"] = members
     else:
         info["members"] = None
     return info
