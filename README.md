@@ -97,7 +97,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**206 passed、11 xfailed**（共 217 項），涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）、邊界值與安全性（`tests/test_extra_*.py`）與其他規則；11 項 xfailed 為已知 bug 的重現測試。另有壓力測試 `tools/load_test.py` 與瀏覽器 XSS 檢查 `tools/xss_check.py`。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**228 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）、邊界值與安全性（`tests/test_extra_*.py`）、座位圖共用快取（`tests/test_seat_cache.py`）與其他規則。另有壓力測試 `tools/load_test.py` 與瀏覽器 XSS 檢查 `tools/xss_check.py`。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ### 手機測試
 
@@ -249,7 +249,7 @@ docs/
 | 變數 | 預設 | 說明 |
 |---|---|---|
 | `SEAT_DB_PATH` | `backend/data/seats.db` | SQLite 檔案位置 |
-| `DEMO_MODE` | `1` | 示範模式：測試帳號一鍵登入、QR 測試連結、快轉工具。**正式上線請設為 `0`** |
+| `DEMO_MODE` | `1`（Docker 映像檔為 `0`） | 示範模式：測試帳號一鍵登入、QR 測試連結、快轉工具。**正式上線請設為 `0`**；開啟時啟動 log 會顯示警告 |
 | `AUTO_SEED` | `1` | 資料庫為空時自動建立示範資料 |
 | `ENABLE_SCHEDULER` | `1` | 背景排程（暫離超時標記為可檢舉） |
 | `SWEEP_INTERVAL_SECONDS` | `5` | 排程檢查間隔 |
@@ -261,6 +261,7 @@ docs/
 | `SMTP_SSL` | `0` | `1` = SMTPS（port 465）；`0` = STARTTLS |
 | `APP_SECRET` | 啟動時隨機 | 驗證碼雜湊密鑰，**正式環境請設定固定值** |
 | `STAFF_USERNAME` / `STAFF_PASSWORD` | （空） | 圖書館管理員端共用帳密；未設定時管理員端無法登入 |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | （uvicorn 讀取）信任哪些反向代理的 `X-Forwarded-For`；限流依此取得使用者 IP。見「部署」 |
 
 ---
 
@@ -271,12 +272,23 @@ docs/
 ```bash
 cd backend
 pip install -r requirements.txt
-DEMO_MODE=0 COOKIE_SECURE=1 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+DEMO_MODE=0 COOKIE_SECURE=1 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers
 ```
 
-前面放 Nginx 反向代理並設定 HTTPS。SSE 路徑需關閉緩衝：
+後端只聽 `127.0.0.1`，由前面的 Nginx 對外並設定 HTTPS。uvicorn 預設只信任來自 `127.0.0.1` 的代理標頭，
+所以 Nginx **一定要把使用者 IP 傳進來**，否則所有人都會被當成 `127.0.0.1`，全校共用「每小時 20 次寄驗證碼」
+與「館員端錯 5 次鎖定」的額度。SSE 路徑需關閉緩衝：
 
 ```nginx
+# 以使用者的真實 IP 覆寫（不要用 $proxy_add_x_forwarded_for 附加，避免使用者自行偽造的標頭被沿用）
+proxy_set_header X-Forwarded-For   $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header Host              $host;
+
+# 座位圖 JSON 約 400 KB（中正），壓縮後約十分之一
+gzip on;
+gzip_types application/json;
+
 location /api/events {
     proxy_pass http://127.0.0.1:8000;
     proxy_buffering off;
@@ -287,10 +299,22 @@ location / { proxy_pass http://127.0.0.1:8000; }
 
 ### Docker
 
+映像檔預設 `DEMO_MODE=0`（正式模式）。
+
 ```bash
 docker build -t nccu-seats .
-docker run -p 8000:8000 -v nccu-seats-data:/app/backend/data nccu-seats
+
+# 正式：只對本機開放，由主機上的 Nginx（設定同上，proxy_pass 指向 127.0.0.1:8000）對外。
+# 容器看到的來源是 Docker 閘道 IP，因此信任代理標頭（埠只綁 127.0.0.1，外部無法直接連進容器偽造標頭）。
+docker run -p 127.0.0.1:8000:8000 -e FORWARDED_ALLOW_IPS="*" -e COOKIE_SECURE=1 \
+  -e APP_SECRET=... -e SMTP_HOST=... -e SMTP_USER=... -e SMTP_PASSWORD=... \
+  -v nccu-seats-data:/app/backend/data nccu-seats
+
+# 課堂展示：明確開啟示範模式
+docker run -p 8000:8000 -e DEMO_MODE=1 -v nccu-seats-demo:/app/backend/data nccu-seats
 ```
+
+⚠️ 不要在對外開放的埠（例如 `-p 8000:8000`）上設定 `FORWARDED_ALLOW_IPS="*"`：任何人都能偽造 `X-Forwarded-For` 繞過限流。
 
 （Dockerfile 已提供，但開發環境的 Docker daemon 未啟動，**尚未實際建置測試**。）
 

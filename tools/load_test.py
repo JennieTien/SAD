@@ -232,17 +232,20 @@ def herd(base, headers, writer_h, token, rounds=3):
         with httpx.Client(base_url=base, timeout=60) as c:
             sid = c.post("/api/sessions", json={"qr_token": token}, headers=writer_h).json().get("session_id")
         barrier = threading.Barrier(len(headers))
+        spans = []
 
         def go(h):
-            with httpx.Client(base_url=base, timeout=60) as c:
+            with httpx.Client(base_url=base, timeout=60) as c:     # 建立連線用戶端不計時
                 barrier.wait()
+                t0 = time.perf_counter()
                 call(c, rec, "GET me", "GET", "/api/me", headers=h)
                 call(c, rec, "GET seats（尖峰）", "GET", f"/api/libraries/{lib}/seats", headers=h)
+                spans.append((t0, time.perf_counter()))
 
-        t = time.perf_counter()
         with ThreadPoolExecutor(len(headers)) as ex:
             list(ex.map(go, headers))
-        rec.add("一輪全部完成", (time.perf_counter() - t) * 1000, 200)
+        # 從大家同時出發到最後一個人拿到座位圖
+        rec.add("一輪全部完成", (max(e for _, e in spans) - min(s for s, _ in spans)) * 1000, 200)
         if sid:
             with httpx.Client(base_url=base, timeout=60) as c:
                 c.post(f"/api/sessions/{sid}/leave", headers=writer_h)

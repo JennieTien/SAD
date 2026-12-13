@@ -172,13 +172,11 @@ def test_xss_payload_stored_verbatim_and_returned_as_json(client, users, conn):
     assert payload in res.text
 
 
-# ---------------------------------------------------------------- 已知問題：超大整數造成 500
+# ---------------------------------------------------------------- 超大整數（原為 500，已修正為 422）
 
 BIG = "99999999999999999999"     # 超過 SQLite INTEGER（64 位元）範圍
 
 
-@pytest.mark.xfail(strict=True, reason="BUG：整數 ID 超過 64 位元範圍時 sqlite3 拋出 OverflowError → 500。"
-                                      "修正後請移除此 xfail 標記。")
 @pytest.mark.parametrize("method,path,params", [
     ("get", "/api/groups", {"library_id": BIG}),
     ("get", "/api/discussion/rooms", {"library_id": BIG}),
@@ -191,6 +189,8 @@ BIG = "99999999999999999999"     # 超過 SQLite INTEGER（64 位元）範圍
     ("get", "/api/admin/reports", {"library_id": BIG}),
     ("post", f"/api/admin/seats/{BIG}/release", None),
     ("post", "/api/reports", "json"),
+    ("post", f"/api/dev/sessions/{BIG}/fast-forward", None),
+    ("get", "/api/groups/1/messages", {"after_id": BIG}),
 ])
 def test_huge_integer_ids_are_4xx_not_500(users, method, path, params):
     from fastapi.testclient import TestClient
@@ -204,3 +204,19 @@ def test_huge_integer_ids_are_4xx_not_500(users, method, path, params):
     else:
         res = c.post(path, json={"reason": "x", "record_violation": False}, headers=h)
     assert 400 <= res.status_code < 500, (path, res.status_code)
+    assert "error" in res.json() and res.json()["error"]["code"], res.text      # 統一的錯誤格式
+
+
+def test_unrelated_overflow_error_is_still_500(client, monkeypatch):
+    """只把 SQLite 的整數溢位視為輸入錯誤；其他 OverflowError 仍是 500（不能被誤當成使用者錯誤而掩蓋）。"""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.routers import libraries
+
+    def boom(*a, **k):
+        raise OverflowError("math range error")
+    monkeypatch.setattr(libraries.services, "library_summaries", boom)
+    c = TestClient(app, raise_server_exceptions=False)
+    tok = c.post("/api/auth/login", json={"student_no": "113000001", "password": "nccu1234"}).json()["token"]
+    res = c.get("/api/libraries", headers={"Authorization": f"Bearer {tok}"})
+    assert res.status_code == 500 and res.json()["error"]["code"] == "INTERNAL_ERROR"

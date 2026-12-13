@@ -222,9 +222,16 @@ async function logout() {
 
 // ---------------------------------------------------------------- 即時更新
 let refreshTimer = null;
-function scheduleRefresh() {
+let refreshDue = 0;
+// delay：自己的操作 250ms；SSE 通知另加隨機延遲（見 connectEvents）。
+// 已經排定更早的更新時不延後它——那次更新一樣會拿到最新資料。
+function scheduleRefresh(delay = 250) {
+  const due = Date.now() + delay;
+  if (refreshTimer && refreshDue <= due) return;
   clearTimeout(refreshTimer);
+  refreshDue = due;
   refreshTimer = setTimeout(async () => {
+    refreshTimer = null;
     if (!state.me) return;
     const prevUnread = state.me?.unread_notifications ?? 0;
     await reloadMe().catch(() => null);
@@ -232,7 +239,7 @@ function scheduleRefresh() {
       toast('你有新的通知', 'warn');
     }
     try { await state.current?.refresh?.(); } catch (e) { /* 單次更新失敗不影響畫面 */ }
-  }, 250);
+  }, delay);
 }
 
 function connectEvents() {
@@ -241,13 +248,19 @@ function connectEvents() {
   if (/Headless/.test(navigator.userAgent)) return;
   const es = new EventSource('/api/events');
   let first = true;
-  es.addEventListener('change', () => { if (first) { first = false; return; } scheduleRefresh(); });
+  // 任何寫入都會通知所有人。若大家都在同一瞬間重抓，伺服器會排隊數秒（中正座位圖上千筆），
+  // 因此：① 加 0～1.25 秒隨機延遲把請求錯開；② 頁面在背景時不抓，回到前景時（visibilitychange）再同步一次。
+  es.addEventListener('change', () => {
+    if (first) { first = false; return; }
+    if (document.visibilityState !== 'visible') return;
+    scheduleRefresh(250 + Math.random() * 1250);
+  });
   es.onerror = () => { /* 瀏覽器會自動重連；另有定時同步作為備援 */ };
   state.events = es;
 }
 function disconnectEvents() { state.events?.close(); state.events = null; }
 
-window.addEventListener('app:refresh', scheduleRefresh);
+window.addEventListener('app:refresh', () => scheduleRefresh());
 window.addEventListener('app:unauthorized', () => {
   if (!state.me) return;
   state.me = null;

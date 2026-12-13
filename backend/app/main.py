@@ -56,6 +56,8 @@ async def scheduler_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    if config.DEMO_MODE:
+        logger.warning("DEMO_MODE=1：測試帳號登入、密碼登入、時間快轉與重建資料已開啟。正式上線請設定 DEMO_MODE=0。")
     if config.AUTO_SEED:
         conn = db.connect()
         try:
@@ -90,6 +92,18 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     details = [{"loc": list(e.get("loc", [])), "msg": str(e.get("msg"))} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"error": {
         "code": "VALIDATION_ERROR", "message": "輸入資料格式錯誤", "details": details}})
+
+
+@app.exception_handler(OverflowError)
+async def overflow_error_handler(request: Request, exc: OverflowError):
+    """網址或參數中的整數超過 SQLite INTEGER（64 位元）範圍時，sqlite3 會拋出 OverflowError。
+    這是使用者輸入錯誤，回傳統一格式的 422；其他來源的 OverflowError 仍視為伺服器錯誤並記錄。"""
+    if "SQLite INTEGER" in str(exc):
+        return JSONResponse(status_code=422, content={"error": {
+            "code": "VALIDATION_ERROR", "message": "輸入的數字超出允許範圍"}})
+    logger.exception("unexpected OverflowError", exc_info=exc)
+    return JSONResponse(status_code=500, content={"error": {
+        "code": "INTERNAL_ERROR", "message": "伺服器發生錯誤，請稍後再試"}})
 
 
 @app.middleware("http")

@@ -7,10 +7,12 @@
 → away 且已超時（可檢舉）。同學檢舉後通知館員，館員到場收走物品、
 按下「確認檢舉」才釋出座位並記違規一次；使用者在館員確認前回座則檢舉解除。
 """
+import json
 import sqlite3
+import threading
 from datetime import timedelta
 
-from . import clock, config
+from . import clock, config, db
 from .db import transaction
 from .errors import ApiError
 
@@ -189,8 +191,8 @@ def describe_session(row, *, now, viewer_id=None, viewer_role="student", i_repor
     return info
 
 
-def seats_for_library(conn, library_id, viewer, *, include_users=False) -> list[dict]:
-    now = clock.now()
+def seats_for_library(conn, library_id, viewer, *, include_users=False, now=None) -> list[dict]:
+    now = now or clock.now()
     rows = conn.execute(
         """
         SELECT s.seat_id, s.seat_no, s.zone, s.pos_row, s.pos_col, s.qr_token,
@@ -228,8 +230,8 @@ def seats_for_library(conn, library_id, viewer, *, include_users=False) -> list[
     return seats
 
 
-def library_summaries(conn) -> list[dict]:
-    now = clock.now()
+def library_summaries(conn, now=None) -> list[dict]:
+    now = now or clock.now()
     away_limit = clock.iso(now - timedelta(minutes=config.AWAY_LIMIT_MINUTES))
     libs = conn.execute("SELECT * FROM library ORDER BY sort_order, library_id").fetchall()
     seat_counts = dict(conn.execute(
@@ -274,6 +276,76 @@ def library_summaries(conn) -> list[dict]:
             "crowd_rate": round(c["occupied"] / total, 4) if total else 0,
         })
     return result
+
+
+# ---------------------------------------------------------------------------
+# 學生端座位圖：共用快取
+# ---------------------------------------------------------------------------
+# 中正有上千個座位，每次組座位圖約 20～30 ms 的 CPU。任何寫入都會讓所有開著畫面的人在同一瞬間重抓
+# （SSE change），100 人同時請求時會在 GIL 上排隊數秒。座位圖中只有 is_mine／i_reported／can_report
+# 三個欄位因人而異，其餘內容對所有人都一樣，因此：
+#   1. 與觀看者無關的部分，以（資料庫、state_version、目前秒數）為鍵計算一次，所有人共用；
+#      每次寫入交易都會遞增 state_version，剩餘秒數等欄位只依賴「目前秒數」，所以快取不會過期失真。
+#   2. 每位觀看者只重新產生「自己的座位」與「自己檢舉過的座位」等少數幾筆。
+# 結果與 seats_for_library(conn, library_id, viewer) 逐位元組相同（tests/test_seat_cache.py 驗證）。
+
+_JSON_OPTS = dict(ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":"))
+_seat_cache: dict = {}            # library_id -> (key, summary, base_seats, encoded_parts)
+_seat_cache_locks: dict = {}
+_seat_cache_guard = threading.Lock()
+
+
+def _dumps(obj) -> bytes:
+    return json.dumps(obj, **_JSON_OPTS).encode("utf-8")
+
+
+def _shared_seats(conn, library_id, now):
+    """與觀看者無關的座位圖（以一般學生、未檢舉過任何座位的角度計算）。呼叫端須在讀取快照內。"""
+    key = (config.DB_PATH, db.state_version(conn), clock.iso(now))
+    hit = _seat_cache.get(library_id)
+    if hit and hit[0] == key:
+        return hit
+    with _seat_cache_guard:
+        lock = _seat_cache_locks.setdefault(library_id, threading.Lock())
+    with lock:                    # 同一館只讓一個請求計算，其他請求等它算完直接共用
+        hit = _seat_cache.get(library_id)
+        if hit and hit[0] == key:
+            return hit
+        summary = next((l for l in library_summaries(conn, now=now) if l["library_id"] == library_id), None)
+        base = seats_for_library(conn, library_id, {"user_id": None, "role": "student"}, now=now) if summary else []
+        entry = (key, summary, base, [_dumps(s) for s in base])
+        _seat_cache[library_id] = entry
+        return entry
+
+
+def library_seats_json(conn, library_id, viewer, rules: dict) -> bytes | None:
+    """學生端 GET /api/libraries/{id}/seats 的完整回應（JSON bytes）；找不到館別回傳 None。"""
+    now = clock.now()
+    conn.execute("BEGIN")         # 讀取快照：版本號、座位、個人資料來自同一個時間點
+    try:
+        _, summary, base, parts = _shared_seats(conn, library_id, now)
+        if summary is None:
+            return None
+        uid = viewer["user_id"]
+        mine = {r[0] for r in conn.execute(
+            "SELECT session_id FROM seat_session WHERE user_id = ? AND status <> 'ended'", (uid,))}
+        reported = {r[0] for r in conn.execute(
+            "SELECT DISTINCT r.session_id FROM report r JOIN seat_session ss ON ss.session_id = r.session_id "
+            "WHERE r.reporter_id = ? AND ss.status <> 'ended'", (uid,))}
+    finally:
+        conn.execute("COMMIT")
+    is_student = viewer["role"] == "student"
+    if mine or reported or not is_student:
+        parts = list(parts)
+        for i, s in enumerate(base):
+            sid = s["session_id"]
+            is_mine, i_rep = sid in mine, sid in reported
+            if is_mine or i_rep or (s["can_report"] and not is_student):
+                personal = dict(s, is_mine=is_mine, i_reported=i_rep,
+                                can_report=s["can_report"] and is_student and not is_mine and not i_rep)
+                parts[i] = _dumps(personal)
+    return (b'{"server_time":' + _dumps(clock.iso(now)) + b',"library":' + _dumps(summary)
+            + b',"seats":[' + b",".join(parts) + b'],"rules":' + _dumps(rules) + b"}")
 
 
 def my_current_seat(conn, user) -> dict | None:

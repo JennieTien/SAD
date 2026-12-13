@@ -11,9 +11,9 @@ python -m pytest -v
 - 時間相關測試使用 `clock.advance(minutes=...)` 模擬時間經過，不需要真的等待。
 - 排程測試直接呼叫背景排程使用的 `sweep_once()`，**不經過任何 API 請求**，證明逾時釋出不依賴使用者開啟網頁。
 
-最近一次結果（2026-12-12）：**206 passed, 11 xfailed**，共 217 項（`test_acceptance.py` 52、`test_groups.py` 41、`test_member_a.py` 22、`test_email_auth.py` 19、`test_staff.py` 15、`test_extra_boundaries.py` 29、`test_extra_security.py` 39）。
+最近一次結果（2026-12-13）：**228 passed**（`test_acceptance.py` 52、`test_groups.py` 41、`test_member_a.py` 22、`test_email_auth.py` 19、`test_staff.py` 15、`test_extra_boundaries.py` 29、`test_extra_security.py` 42、`test_seat_cache.py` 8）。
 
-11 項 xfailed 是**已知 bug 的重現測試**（見下方「已知問題」），以 `xfail(strict=True)` 標記：修好之後這些測試會變成 XPASS 並讓 pytest 失敗，提醒移除標記。
+2026-12-12 發現的已知問題 1～4 已於 2026-12-13 修正（見下方「已知問題」），原本 11 項 xfail 的重現測試已改為一般測試並全部通過。
 
 > `test_away_timer_is_server_side_and_survives_reload` 偶爾會差 1 秒而失敗（測試期間真實時鐘跨過整秒），與功能無關，單獨重跑即通過。新的邊界測試（`test_extra_boundaries.py`）改用凍結時鐘，沒有這個問題。
 
@@ -164,17 +164,28 @@ python -m pytest -v
 | `test_numeric_params_reject_injection`（5 種） | 數字參數放入 SQL 字串 → 404／422 | 通過 |
 | `test_bad_dates_are_422_not_500`（4 種） | 不合法日期 → 422 | 通過 |
 | `test_xss_payload_stored_verbatim_and_returned_as_json` | 後端原樣保存、以 JSON 回傳；畫面跳脫由前端負責（見 `tools/xss_check.py`） | 通過 |
-| `test_huge_integer_ids_are_4xx_not_500`（11 種） | **已知 bug**：超過 64 位元的整數 ID → 500 | xfail |
+| `test_huge_integer_ids_are_4xx_not_500`（13 種） | 超過 64 位元的整數 ID／參數 → 統一格式的 `422 VALIDATION_ERROR`（原為 500，2026-12-13 修正） | 通過 |
+| `test_unrelated_overflow_error_is_still_500` | 只有 SQLite 的整數溢位視為輸入錯誤；其他 `OverflowError` 仍回 500 並記錄，不會被掩蓋 | 通過 |
 
 ## 已知問題
 
 | # | 嚴重度 | 問題 | 重現 | 狀態 |
 |---|---|---|---|---|
-| 1 | 低 | 整數 ID／參數超過 SQLite 64 位元範圍（例如 `99999999999999999999`）時，`sqlite3` 拋出 `OverflowError`，回傳純文字 500，不是統一的 `{"error": …}` 格式。影響 11 個 API（`/api/groups?library_id=`、`/api/groups/{id}`、`/api/sessions/{id}/away`、`/api/reports` 等） | `test_huge_integer_ids_are_4xx_not_500` | 未修正 |
-| 2 | 中（擴充性） | 中正館 1,308 個座位，`GET /api/libraries/{id}/seats` 單次約 30 ms；100 人同時請求時平均 5.4 秒、p95 7.5 秒（CPU／GIL 排隊）。前端每次收到 SSE `change` 都在 250 ms 後**所有人同時**重抓，尖峰時段會放大這個問題 | `tools/load_test.py` | 未修正 |
-| 3 | 中（部署） | `Dockerfile` 預設 `DEMO_MODE=1`；照 README 的 `docker run` 指令部署會開放測試帳號登入與快轉工具 | 閱讀 Dockerfile | 未修正 |
-| 4 | 中（部署） | 限流以 `request.client.host` 判斷 IP。照 README 的 Nginx 設定（未設定 `X-Forwarded-For`）部署時，所有人都會是 `127.0.0.1`：全校共用「每小時 20 次寄驗證碼」與「館員端錯 5 次鎖定」 | 程式碼審查，未實際架設 Nginx 驗證 | 未修正 |
+| 1 | 低 | 整數 ID／參數超過 SQLite 64 位元範圍（例如 `99999999999999999999`）時，`sqlite3` 拋出 `OverflowError`，回傳純文字 500，不是統一的 `{"error": …}` 格式。影響 11 個 API（`/api/groups?library_id=`、`/api/groups/{id}`、`/api/sessions/{id}/away`、`/api/reports` 等） | `test_huge_integer_ids_are_4xx_not_500` | **已修正**（2026-12-13）：`main.py` 新增 `OverflowError` 處理，SQLite 整數溢位回 422 |
+| 2 | 中（擴充性） | 中正館 1,308 個座位，`GET /api/libraries/{id}/seats` 單次約 30 ms；100 人同時請求時平均 5.4 秒、p95 7.5 秒（CPU／GIL 排隊）。前端每次收到 SSE `change` 都在 250 ms 後**所有人同時**重抓，尖峰時段會放大這個問題 | `tools/load_test.py`、`tests/test_seat_cache.py` | **已修正**（2026-12-13）：座位圖共用快取＋前端隨機延遲、背景分頁不重抓，見下方「效能」 |
+| 3 | 中（部署） | `Dockerfile` 預設 `DEMO_MODE=1`；照 README 的 `docker run` 指令部署會開放測試帳號登入與快轉工具 | 閱讀 Dockerfile | **已修正**（2026-12-13）：映像檔預設 `DEMO_MODE=0`，展示需明確 `-e DEMO_MODE=1`；示範模式啟動時 log 顯示警告 |
+| 4 | 中（部署） | 限流以 `request.client.host` 判斷 IP。照 README 的 Nginx 設定（未設定 `X-Forwarded-For`）部署時，所有人都會是 `127.0.0.1`：全校共用「每小時 20 次寄驗證碼」與「館員端錯 5 次鎖定」 | 實測 uvicorn 代理標頭（見下方） | **已修正**（2026-12-13）：README 的 Nginx 設定加上 `X-Forwarded-For $remote_addr`，後端只聽 127.0.0.1；Docker 說明 `FORWARDED_ALLOW_IPS` 與只綁 127.0.0.1 |
 | 5 | 低（規格） | 規格寫「暫離**超過** 60 分鐘才可檢舉」，程式在剛好 60:00 就允許（`>=`）。三條判斷路徑彼此一致，只是和文字有一秒差異 | `test_seat_view_sweep_and_report_agree_at_60_00_and_60_01` | 待組內決定 |
+
+### 問題 4 的驗證（反向代理後的使用者 IP）
+
+以真的 uvicorn（預設 `--proxy-headers`、只信任 127.0.0.1）實測寄驗證碼的「每 IP 每小時 20 次」限流：
+
+| 情境 | 結果 |
+|---|---|
+| 模擬 Nginx：從 127.0.0.1 連線、帶 25 個不同的 `X-Forwarded-For` | 25 次都成功（每個 IP 各自計算） |
+| 同一個 `X-Forwarded-For` 連續 25 次 | 20 次成功、第 21 次起 429 |
+| 不受信任的來源偽造 25 個不同的 `X-Forwarded-For` | 20 次成功、5 次 429（偽造的標頭被忽略，無法繞過限流） |
 
 ## 效能、併發與 SSE（`tools/load_test.py`）
 
@@ -190,6 +201,24 @@ python -m pytest -v
 | SSE 100 條連線 | 100 條都收到更新；延遲平均 0.75 s、最大 1.05 s（每秒輪詢一次） |
 | SSE 100 條開著時讀座位圖 | 平均 31 ms，SSE 本身不拖慢 API |
 | 資料庫不變條件 | 一人兩席 0、一位兩人 0；全程沒有 `database is locked` |
+
+### 尖峰情境：修正前後比較（2026-12-13）
+
+`load_test.py --only-herd`：1 次寫入後，100 人**同時**重抓中正座位圖（1,308 個座位）與個人資料，重複 3 輪；
+這是前端收到 SSE 通知後的行為，而且不加前端的隨機延遲（最壞情況）。修正前的程式取自 git HEAD，兩者在同一台電腦、全新資料庫上依序執行。
+
+| 指標 | 修正前 | 修正後 |
+|---|---|---|
+| 座位圖 平均 | 8,775 ms | 326 ms |
+| 座位圖 p95 | 15,537 ms | 555 ms |
+| 座位圖 最大 | 20,922 ms | 694 ms |
+| 個人資料 `/api/me` 平均 | 2,733 ms | 474 ms |
+| 100 人全部拿到座位圖（每輪平均） | 18.3 秒 | 1.1 秒 |
+| 錯誤 | 0 | 0 |
+
+修正內容：
+- 後端：座位圖中與觀看者無關的部分，以（資料庫、`state_version`、目前秒數）為鍵只計算一次、所有人共用；每人只重新產生自己的座位與自己檢舉過的座位。輸出與原實作逐位元組相同（`tests/test_seat_cache.py`），任何寫入後即使在同一秒內也立刻看到新資料。
+- 前端（`app.js`）：SSE 通知後加 0.25～1.5 秒隨機延遲把請求錯開；頁面在背景時不重抓，回到前景再同步一次。實測（一般瀏覽器 UA、SSE 連線）A 入座後 B 的座位圖在 1.4～2.5 秒內自動更新，每次變更只重抓 1 次。
 
 ## 前端 XSS（`tools/xss_check.py`）
 
@@ -222,7 +251,7 @@ python -m pytest -v
 
 `tools/frontend_check.py` 用真的瀏覽器對執行中的後端逐步操作，並以 axe-core（Lighthouse Accessibility 使用的引擎）檢查無障礙。執行方式見檔案開頭說明。完整的前端測試案例表見 [FRONTEND.md §4](FRONTEND.md#4-前端測試案例表)。
 
-最近一次結果：**89 / 89 通過**（2026-12-12，手機 390×844 與桌機 1366×900）。2026-12-12 修正腳本兩處：登入頁表單改名為 `#emailForm`；逐區檢查改為先載入空白頁，避免只改 hash 時數到上一區的座位。
+最近一次結果：**89 / 89 通過**（2026-12-13 修正效能問題後重跑，手機 390×844 與桌機 1366×900）。2026-12-12 修正腳本兩處：登入頁表單改名為 `#emailForm`；逐區檢查改為先載入空白頁，避免只改 hash 時數到上一區的座位。
 
 | 項目 | 結果 |
 |---|---|
