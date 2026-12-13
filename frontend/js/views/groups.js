@@ -94,7 +94,11 @@ export async function mount(el, { state, params, navigate }) {
     const span = c - o;
     const seg = (b) => `<span class="rt-seg rt-${b.kind}" style="left:${((toMin(b.start) - o) / span) * 100}%;width:${((toMin(b.end) - toMin(b.start)) / span) * 100}%" title="${esc(`${b.start}～${b.end} ${b.label}`)}"></span>`;
     const tone = r.booking_status === 'available' ? 'good' : r.booking_status === 'full' ? 'neutral' : 'critical';
-    const prefill = { library_id: r.library_id, room_id: r.room_id, date: r.date, ...(data.slot || {}) };
+    // 沒有指定時段時，帶入這間第一個夠長的空檔（最多 3 小時），避免預設時段被占用而選不到這間
+    const firstFree = data.slot ? null : r.free_ranges.find((x) => toMin(x.end) - toMin(x.start) >= meta.min_duration_minutes);
+    const slot = data.slot || (firstFree && { start: firstFree.start,
+      end: fromMin(Math.min(toMin(firstFree.end), toMin(firstFree.start) + Math.min(180, meta.max_duration_minutes))) });
+    const prefill = { library_id: r.library_id, room_id: r.room_id, date: r.date, ...(slot || {}) };
     return `
       <article class="card room-card">
         <header class="gcard-head">
@@ -116,7 +120,7 @@ export async function mount(el, { state, params, navigate }) {
         <p class="small">${r.open_for_group ? `${pill('開放揪團中', 'info')} 有同學正在揪團，可直接加入` : '<span class="muted">目前沒有同學在這間揪團</span>'}</p>
         <div class="btn-row">
           ${r.open_groups.map((g) => `<a class="btn btn-ghost btn-sm" href="#/groups/${g.group_id}">查看揪團 ${g.start}～${g.end}</a>`).join('')}
-          ${isAdmin ? '' : `<button class="btn btn-primary btn-sm" data-create='${esc(JSON.stringify(prefill))}' ${(data.slot ? r.slot_available : r.free_ranges.length) ? '' : 'disabled'}>用這間發起揪團</button>`}
+          ${isAdmin ? '' : `<button class="btn btn-primary btn-sm" data-create='${esc(JSON.stringify(prefill))}' ${(data.slot ? r.slot_available : firstFree) ? '' : 'disabled'}>用這間發起揪團</button>`}
         </div>
       </article>`;
   }
@@ -247,3 +251,4 @@ export async function mount(el, { state, params, navigate }) {
 }
 
 function toMin(t) { const [h, m] = t.split(':').map(Number); return h * 60 + m; }
+function fromMin(n) { return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`; }

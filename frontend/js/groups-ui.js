@@ -210,7 +210,7 @@ export async function openCreateForm({ prefill = {}, onCreated } = {}) {
           <select name="end_time">${timeOptions(meta, p.end_time, { from: '09:00' })}</select></label>
         <label class="field"><span>最低成團人數（含發起人） <span class="req">*</span></span>
           <input type="number" name="min_members" min="2" max="${meta.max_members_limit}" value="3" required>
-          <span class="small muted">達到此人數才算成團。依圖書館規定，不能少於所選討論室的最低報到人數（多數為 3 人）。</span></label>
+          <span class="small muted">達到此人數才算成團。選定討論室後，系統會依圖書館規定自動帶入該室的最低與最高人數。</span></label>
         <label class="field"><span>最高參與人數 <span class="req">*</span></span>
           <input type="number" name="max_members" min="2" max="${meta.max_members_limit}" value="6" required></label>
         <label class="field gform-full"><span>討論室</span>
@@ -255,21 +255,43 @@ export async function openCreateForm({ prefill = {}, onCreated } = {}) {
       roomList = rooms.rooms;
       const keep = f('room_id').value || String(p.room_id || '');
       p.room_id = '';
+      // 人數不符不再停用選項：選了討論室後，系統會自動把人數設成該討論室的規定範圍
       f('room_id').innerHTML = `<option value="">讓系統推薦（符合人數規定且該時段空閒）</option>` + rooms.rooms.map((r) => {
-        const bad = !r.slot_available ? '此時段已被占用'
-          : r.capacity < maxM ? `僅容納 ${r.capacity} 人`
-          : r.min_people > minM ? `最低需 ${r.min_people} 人` : '';
+        const bad = !r.slot_available ? '此時段已被占用' : '';
         return `<option value="${r.room_id}"${bad ? ' disabled' : ''}${String(r.room_id) === keep && !bad ? ' selected' : ''}>${esc(r.room_name)}（${esc(r.room_no)}・${r.min_people}～${r.capacity} 人）${bad ? `－${bad}` : ''}</option>`;
       }).join('');
+      if (applyRoomLimits()) return;
+      const lost = keep && rooms.rooms.find((r) => String(r.room_id) === keep);
+      if (lost && !lost.slot_available) {
+        hint.className = 'small tone-text-critical';
+        hint.textContent = `${lost.room_name}（${lost.room_no}）在 ${start}～${end} 已被占用，請改選時段或其他討論室`;
+        // 手機上討論室欄位常在畫面下方，改時間時看不到這段提示：捲到看得見的位置（已在畫面內就不動）
+        hint.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return;
+      }
       hint.className = `small ${rec.room ? 'tone-text-good' : 'tone-text-critical'}`;
-      hint.textContent = f('room_id').value ? '已指定討論室' : (rec.room ? `系統推薦：${rec.message.replace(/^推薦 /, '')}` : rec.message);
+      hint.textContent = rec.room ? `系統推薦：${rec.message.replace(/^推薦 /, '')}` : rec.message;
     } catch (e) { if (my === seq) { hint.className = 'small tone-text-critical'; hint.textContent = e.message; } }
   }
-  ['library_id', 'activity_date', 'start_time', 'end_time', 'min_members', 'max_members'].forEach((n) => f(n).addEventListener('change', refreshRooms));
-  f('room_id').addEventListener('change', () => {
+  // 選定討論室時，依政大圖書館討論空間借用要點自動帶入該室的最低／最高人數，
+  // 並把兩個欄位限制在該室範圍內（最低成團人數仍至少 2 人，因為含發起人）。
+  let appliedRoom = '';
+  function applyRoomLimits() {
+    const r = roomList.find((x) => String(x.room_id) === f('room_id').value);
+    const lo = r ? Math.max(2, r.min_people) : 2;
+    const hi = r ? Math.min(r.capacity, meta.max_members_limit) : meta.max_members_limit;
+    ['min_members', 'max_members'].forEach((n) => { f(n).min = lo; f(n).max = hi; });
+    const id = r ? String(r.room_id) : '';
+    if (r && id !== appliedRoom) { f('min_members').value = lo; f('max_members').value = hi; }
+    appliedRoom = id;
+    if (!r) return false;
     const hint = m.body.querySelector('#roomHint');
-    if (f('room_id').value) { hint.className = 'small muted'; hint.textContent = '已指定討論室'; } else refreshRooms();
-  });
+    hint.className = 'small muted';
+    hint.textContent = `已指定${r.room_name}：依圖書館規定須 ${r.min_people}～${r.capacity} 人使用，已自動設定最低成團 ${lo} 人、最高 ${hi} 人`;
+    return true;
+  }
+  ['library_id', 'activity_date', 'start_time', 'end_time', 'min_members', 'max_members'].forEach((n) => f(n).addEventListener('change', refreshRooms));
+  f('room_id').addEventListener('change', () => { if (!applyRoomLimits()) refreshRooms(); });
   refreshRooms();
 
   form.addEventListener('submit', async (e) => {
@@ -289,7 +311,10 @@ export async function openCreateForm({ prefill = {}, onCreated } = {}) {
       description: f('description').value.trim(),
       recruitment_deadline: dl ? `${dl}:00+08:00` : '',
     };
-    const fail = (msg) => { err.textContent = msg; err.hidden = false; };
+    const fail = (msg) => {
+      err.textContent = msg; err.hidden = false;
+      err.scrollIntoView({ block: 'nearest', behavior: 'smooth' });   // 錯誤訊息在表單底部，捲到看得見的位置
+    };
     if (!body.group_name) return fail('請填寫揪團名稱');
     if (!body.activity_date) return fail('請選擇日期');
     if (body.start_time >= body.end_time) return fail('結束時間必須晚於開始時間');
@@ -298,6 +323,9 @@ export async function openCreateForm({ prefill = {}, onCreated } = {}) {
     const chosen = roomList.find((r) => r.room_id === body.room_id);
     if (chosen && body.min_members < chosen.min_people) {
       return fail(`依圖書館規定，${chosen.room_name}須 ${chosen.min_people}～${chosen.capacity} 人使用，最低成團人數不能少於 ${chosen.min_people} 人`);
+    }
+    if (chosen && body.max_members > chosen.capacity) {
+      return fail(`依圖書館規定，${chosen.room_name}最多 ${chosen.capacity} 人使用，最高參與人數不能超過 ${chosen.capacity} 人`);
     }
     if (!dl) return fail('請填寫招募截止時間');
     await withBusy(m.foot.querySelector('#submitGroup'), async () => {
