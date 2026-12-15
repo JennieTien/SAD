@@ -229,6 +229,7 @@ def test_start_then_revoke_when_owner_back(client, conn, users, staff, overdue_r
     assert res.status_code == 422 and res.json()["error"]["code"] == "CONFIRM_REQUIRED"
     res = client.post(f"/api/staff/reports/{rid}/revoke", json={"confirm": True}, headers=staff)
     assert res.status_code == 200, res.text
+    assert res.json()["case_status"] == "revoked"
     r = conn.execute("SELECT status, review_action FROM report WHERE report_id = ?", (rid,)).fetchone()
     assert r["status"] == "revoked" and r["review_action"] == "revoke"
     ss = conn.execute("SELECT status, away_since FROM seat_session WHERE session_id = ?", (sid,)).fetchone()

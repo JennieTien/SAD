@@ -822,4 +822,4 @@ def staff_revoke(conn, staff, report_id) -> dict:
                f"管理員確認你已回到{seat_label(s)}，檢舉不成立，座位會保留給你、維持使用中，不會記違規。", at=now)
         notify(conn, r["reporter_id"], "report_revoked", "你的檢舉已處理",
                f"管理員到現場確認{seat_label(s)}的使用者已回座，此次檢舉已撤銷。", at=now)
-    return {"report_id": report_id, "case_status": "ended", "seat_id": s["seat_id"], "session_status": "occupied"}
+    return {"report_id": report_id, "case_status": "revoked", "seat_id": s["seat_id"], "session_status": "occupied"}
