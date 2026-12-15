@@ -1,6 +1,7 @@
 import os
 import shutil
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import clock, config, db, seed  # noqa: E402
 from app.main import app  # noqa: E402
+from app.security import hash_token, new_token  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -60,13 +62,22 @@ def _login(client, student_no):
     return {"Authorization": f"Bearer {res.json()['token']}"}
 
 
+def _admin_headers(conn):
+    """館員沒有可登入的測試帳號，測試直接簽發權杖。"""
+    uid = conn.execute("SELECT user_id FROM users WHERE role = 'admin'").fetchone()[0]
+    token, now = new_token(), clock.now()
+    conn.execute("INSERT INTO auth_token(token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                 (hash_token(token), uid, clock.iso(now), clock.iso(now + timedelta(hours=config.TOKEN_TTL_HOURS))))
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.fixture
-def users(client):
+def users(client, conn):
     return {
         "A": _login(client, "113000001"),
         "B": _login(client, "113000002"),
         "C": _login(client, "113000003"),
-        "admin": _login(client, "admin001"),
+        "admin": _admin_headers(conn),
     }
 
 

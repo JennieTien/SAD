@@ -5,7 +5,7 @@
     cd backend
     SEAT_DB_PATH=/tmp/xss.db DEMO_MODE=1 STAFF_USERNAME=xss-staff STAFF_PASSWORD=xss-pass-123 \\
         python -m uvicorn app.main:app --port 8767
-    PYTHONIOENCODING=utf-8 python tools/xss_check.py
+    SEAT_DB_PATH=/tmp/xss.db PYTHONIOENCODING=utf-8 python tools/xss_check.py    # 與後端同一個資料庫
 可用環境變數 FE_BASE、STAFF_USERNAME、STAFF_PASSWORD、FE_BROWSER 覆寫。
 """
 import os
@@ -16,6 +16,8 @@ from datetime import date, timedelta
 
 import httpx
 from playwright.sync_api import sync_playwright
+
+from admin_token import issue_admin_token
 
 BASE = os.environ.get("FE_BASE", "http://127.0.0.1:8767")
 STAFF_U = os.environ.get("STAFF_USERNAME", "xss-staff")
@@ -43,8 +45,8 @@ def pw_login(no):
 
 
 def setup():
-    t = {k: pw_login(no) for k, no in (("A", "113000001"), ("B", "113000002"), ("C", "113000003"),
-                                         ("admin", "admin001"))}
+    t = {k: pw_login(no) for k, no in (("A", "113000001"), ("B", "113000002"), ("C", "113000003"))}
+    t["admin"] = issue_admin_token()
     # 1. 惡意姓名的新使用者（信箱驗證碼註冊；示範模式未設定 SMTP 時驗證碼直接回傳）
 
     email = f"1199{random.randint(10000, 99999)}@g.nccu.edu.tw"   # 每次不同，可重複執行

@@ -64,7 +64,7 @@ export async function mount(el, { reloadMe, navigate }) {
               ${demo.accounts.map((a) => `
                 <button type="button" class="demo-account" data-no="${esc(a.student_no)}">
                   ${avatar(a.name)}
-                  <span><strong>${esc(a.name)}</strong><small>${esc(a.student_no)}・${a.role === 'admin' ? '館員' : '學生'}</small></span>
+                  <span><strong>${esc(a.name)}</strong><small>${esc(a.student_no)}・學生</small></span>
                 </button>`).join('')}
             </div>
           </div>` : ''}

@@ -220,3 +220,13 @@ def test_unrelated_overflow_error_is_still_500(client, monkeypatch):
     tok = c.post("/api/auth/login", json={"student_no": "113000001", "password": "nccu1234"}).json()["token"]
     res = c.get("/api/libraries", headers={"Authorization": f"Bearer {tok}"})
     assert res.status_code == 500 and res.json()["error"]["code"] == "INTERNAL_ERROR"
+
+
+def test_demo_accounts_are_students_only(client):
+    """測試帳號只有學生 A～D；館員沒有可登入的測試帳號。"""
+    accounts = client.get("/api/auth/demo-accounts").json()["accounts"]
+    assert [(a["student_no"], a["name"], a["role"]) for a in accounts] == [
+        (f"11300000{i}", f"測試學生 {c}", "student") for i, c in enumerate("ABCD", 1)]
+    assert client.post("/api/auth/demo-login", json={"student_no": "113000004"}).json()["user"]["name"] == "測試學生 D"
+    assert client.post("/api/auth/demo-login", json={"student_no": "admin001"}).status_code == 403
+    assert client.post("/api/auth/login", json={"student_no": "admin001", "password": "nccu1234"}).status_code == 401

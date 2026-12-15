@@ -276,7 +276,7 @@
 
 ## 4. 前端測試案例表
 
-**前置**：示範資料（`python -m app.seed --reset`）。A、B、C 為測試學生，「館員」為 admin001。✅＝自動化腳本 `tools/frontend_check.py` 已涵蓋；其餘為人工測試。
+**前置**：示範資料（`python -m app.seed --reset`）。A、B、C、D 為測試學生。「館員」沒有可登入的測試帳號，館員後台的案例由自動化腳本直接簽發權杖測試；檢舉處理請用管理員端 `/staff/`。✅＝自動化腳本 `tools/frontend_check.py` 已涵蓋；其餘為人工測試。
 
 ### 登入與導覽（N）
 

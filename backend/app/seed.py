@@ -25,8 +25,12 @@ DEMO_ACCOUNTS = [
     {"student_no": "113000001", "name": "測試學生 A", "role": "student"},
     {"student_no": "113000002", "name": "測試學生 B", "role": "student"},
     {"student_no": "113000003", "name": "測試學生 C", "role": "student"},
-    {"student_no": "admin001", "name": "圖書館館員", "role": "admin"},
+    {"student_no": "113000004", "name": "測試學生 D", "role": "student"},
 ]
+
+# 歷史檢舉的處理人（reviewed_by / processing_by）。只是系統紀錄：沒有密碼、不在測試帳號清單，無法登入。
+# 處理檢舉請使用圖書館管理員端（/staff/）。
+SYSTEM_ADMIN = {"student_no": "admin001", "name": "圖書館館員"}
 
 # 有實際平面圖的館別：座位由 frontend/floorplans/<code>.json 建立
 FLOORPLAN_LIBRARIES = {"zhongzheng", "daxian", "commerce", "law", "social"}
@@ -117,6 +121,9 @@ def _populate(conn, rng: random.Random, now: datetime) -> dict:
         conn.execute(
             "INSERT INTO users(student_no, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
             (acc["student_no"], acc["name"], acc["role"], demo_hash, created))
+    conn.execute(
+        "INSERT INTO users(student_no, name, role, password_hash, created_at) VALUES (?, ?, 'admin', NULL, ?)",
+        (SYSTEM_ADMIN["student_no"], SYSTEM_ADMIN["name"], created))
     seed_users = []
     for i in range(1, SEED_STUDENT_COUNT + 1):
         cur = conn.execute(
@@ -216,7 +223,7 @@ def _populate(conn, rng: random.Random, now: datetime) -> dict:
                      f"請前往收走物品後在後台按「確認檢舉」釋出座位。", _iso(reported_at)))
             current += 1
 
-    return {"libraries": len(LIBRARIES), "users": SEED_STUDENT_COUNT + len(DEMO_ACCOUNTS),
+    return {"libraries": len(LIBRARIES), "users": SEED_STUDENT_COUNT + len(DEMO_ACCOUNTS) + 1,
             "active_sessions": current, "history_sessions": history_count}
 
 

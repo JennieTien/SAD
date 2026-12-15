@@ -8,7 +8,7 @@ axe-core 就是 Lighthouse「Accessibility」分數使用的檢查引擎，這�
     # 另開一個終端機，以獨立資料庫啟動後端（不影響 backend/data/seats.db）：
     cd backend && SEAT_DB_PATH=/tmp/fe-check.db python -m uvicorn app.main:app --port 8765
     # 執行（Windows 請加 PYTHONIOENCODING=utf-8 以免中文亂碼）：
-    .venv-fe/Scripts/python tools/frontend_check.py
+    SEAT_DB_PATH=/tmp/fe-check.db .venv-fe/Scripts/python tools/frontend_check.py    # 與後端同一個資料庫
 截圖輸出到 tools/shots/（已加入 .gitignore）。axe-core 由 CDN 載入，需要網路。
 可用環境變數 FE_BASE 指定網址、FE_BROWSER=chrome 改用 Chrome。
 """
@@ -19,6 +19,8 @@ import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+from admin_token import issue_admin_token
 
 BASE = os.environ.get("FE_BASE", "http://127.0.0.1:8765")
 OUT = Path(__file__).resolve().parent / "shots"
@@ -56,7 +58,7 @@ with sync_playwright() as p:
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
-    login(page, "admin001")
+    ctx.add_cookies([{"name": "nccu_seat_token", "value": issue_admin_token(), "url": BASE}])
     page.goto(BASE + "/#/admin/seats")
     page.wait_for_selector("[data-qr]")
     token = page.get_attribute("[data-qr]", "data-qr")
