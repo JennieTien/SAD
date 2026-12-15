@@ -7,16 +7,18 @@ const STATUS = {
   pending: { label: '待處理', tone: 'critical' },
   processing: { label: '處理中', tone: 'warn' },
   released: { label: '已釋出', tone: 'good' },
+  revoked: { label: '已處理・檢舉不成立', tone: 'info' },
   ended: { label: '已結束', tone: 'neutral' },
 };
-const FILTERS = [['', '全部'], ['pending', '待處理'], ['processing', '處理中'], ['released', '已釋出'], ['ended', '已結束']];
+const FILTERS = [['', '全部'], ['pending', '待處理'], ['processing', '處理中'], ['released', '已釋出'],
+  ['revoked', '檢舉不成立'], ['ended', '已結束']];
 const SESSION_STATUS = { occupied: '使用中', away: '暫離中', ended: '已結束' };
 const END_REASON = { leave: '使用者主動離座', switch: '使用者換座', admin_release: '館員釋出' };
 const ACTIONS = {
   sit: '入座', away: '暫離', return: '返回座位', leave: '主動離座', switch: '換座',
   away_overdue: '暫離超時', report_filed: '同學提出檢舉', reported: '被檢舉，等待館員處理',
   admin_start_processing: '管理員開始處理', admin_confirm_report: '管理員確認並釋出座位',
-  admin_release: '座位已釋出', admin_revoke_report: '館員撤銷檢舉', admin_demo_fast_forward: '示範工具：時間快轉',
+  admin_release: '座位已釋出', admin_revoke_report: '檢舉不成立，已撤銷', admin_demo_fast_forward: '示範工具：時間快轉',
 };
 
 const app = document.getElementById('app');
@@ -149,6 +151,7 @@ function caseCard(k) {
           : ''}
         ${k.processing_started_at ? `<div><dt>開始處理</dt><dd>${fmtDateTime(k.processing_started_at)}</dd></div>` : ''}
         ${k.released_at ? `<div><dt>釋出時間</dt><dd>${fmtDateTime(k.released_at)}</dd></div>` : ''}
+        ${k.case_status === 'revoked' && k.reviewed_at ? `<div><dt>處理時間</dt><dd>${fmtDateTime(k.reviewed_at)}</dd></div>` : ''}
       </dl>
       ${k.reporter_note ? `<p class="case-note">「${esc(k.reporter_note)}」</p>` : ''}
       ${k.ended_reason ? `<p class="small muted">${esc(k.ended_reason)}</p>` : ''}
@@ -164,13 +167,18 @@ async function renderDetail(id) {
   let banner = '';
   if (k.case_status === 'released') {
     banner = `<div class="banner banner-good"><strong>座位已釋出</strong>${esc(s.library_name)} ${esc(s.seat_no)} 號已恢復為空位，其他同學可以入座。</div>`;
+  } else if (k.case_status === 'revoked') {
+    banner = `<div class="banner banner-info"><strong>此檢舉已處理：檢舉不成立</strong>被檢舉者已回座，${esc(s.library_name)} ${esc(s.seat_no)} 號座位保留給原使用者、維持使用中，不記違規。</div>`;
   } else if (k.case_status === 'ended') {
     banner = `<div class="banner banner-info"><strong>此案件已結束，不需要處理</strong>${esc(k.ended_reason || '')}</div>`;
   } else if (k.case_status === 'pending') {
     banner = `<div class="banner banner-critical"><strong>待處理</strong>請按「開始處理」並前往現場確認座位狀況。</div>`;
   } else if (!k.can_release) {
     banner = `<div class="banner banner-info"><strong>座位狀態已改變</strong>使用者已不在暫離狀態，無法釋出。</div>`;
+  } else {
+    banner = `<div class="banner banner-warn"><strong>處理中</strong>請依現場狀況選擇：收走物品並釋出座位，或確認被檢舉者已回座並撤銷檢舉。</div>`;
   }
+  const processing = k.case_status === 'processing';
   app.innerHTML = `
     <a class="back-link small" href="#/">← 返回案件列表</a>
     <section class="page-head compact">
@@ -203,7 +211,10 @@ async function renderDetail(id) {
           <div><dt>檢舉時間</dt><dd>${fmtDateTime(k.created_at)}</dd></div>
           <div><dt>檢舉人</dt><dd>${esc(k.reporter_name)}</dd></div>
           <div><dt>開始處理</dt><dd>${fmtDateTime(k.processing_started_at)}</dd></div>
-          <div><dt>釋出時間</dt><dd>${fmtDateTime(k.released_at)}</dd></div>
+          ${k.case_status === 'revoked'
+            ? `<div><dt>處理結果</dt><dd>檢舉不成立，已撤銷（不記違規）</dd></div>
+               <div><dt>處理時間</dt><dd>${fmtDateTime(k.reviewed_at)}</dd></div>`
+            : `<div><dt>釋出時間</dt><dd>${fmtDateTime(k.released_at)}</dd></div>`}
         </dl>
         <h3 class="sub-title">補充說明</h3>
         <p class="${k.reporter_note ? 'case-note' : 'muted small'}">${k.reporter_note ? esc(k.reporter_note) : '檢舉人沒有填寫補充說明'}</p>
@@ -214,10 +225,11 @@ async function renderDetail(id) {
           ${l.detail ? `<div class="small muted">${esc(l.detail)}</div>` : ''}</div></li>`).join('')}</ol>
       </div>
     </div>
-    ${k.can_start || k.can_release ? `
+    ${k.can_start || (processing && (k.can_release || k.can_revoke)) ? `
       <div class="staff-actions">
         ${k.can_start ? '<button type="button" class="btn btn-warn btn-lg" id="startBtn">開始處理</button>' : ''}
-        ${k.can_release ? '<button type="button" class="btn btn-danger btn-lg staff-release" id="releaseBtn">已檢查並收走物品，釋出座位</button>' : ''}
+        ${processing && k.can_release ? '<button type="button" class="btn btn-danger btn-lg staff-release" id="releaseBtn">已檢查並收走物品，釋出座位</button>' : ''}
+        ${processing && k.can_revoke ? '<button type="button" class="btn btn-primary btn-lg" id="revokeBtn">被檢舉者已回座，撤銷檢舉</button>' : ''}
       </div>` : ''}`;
 
   app.querySelector('#startBtn')?.addEventListener('click', (e) => withBusy(e.currentTarget, async () => {
@@ -239,6 +251,22 @@ async function renderDetail(id) {
       try {
         await post(`/staff/reports/${k.report_id}/release`, { confirm: true });
         toast(`${s.library_name} ${s.seat_no} 號座位已釋出`, 'success', 5000);
+      } catch (err) { errorToast(err); }
+      await render();
+    });
+  });
+  app.querySelector('#revokeBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const ok = await confirmDialog({
+      title: '撤銷檢舉',
+      message: `請確認被檢舉者已回到座位，確定要撤銷此檢舉嗎？座位會保留給原使用者、維持使用中，不記違規。\n\n${s.library_name} ${s.seat_no} 號座位`,
+      confirmLabel: '確定撤銷檢舉',
+    });
+    if (!ok) return;
+    await withBusy(btn, async () => {
+      try {
+        await post(`/staff/reports/${k.report_id}/revoke`, { confirm: true });
+        toast('檢舉已撤銷，座位維持原使用者使用', 'success', 5000);
       } catch (err) { errorToast(err); }
       await render();
     });

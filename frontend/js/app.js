@@ -234,8 +234,21 @@ function scheduleRefresh(delay = 250) {
     refreshTimer = null;
     if (!state.me) return;
     const prevUnread = state.me?.unread_notifications ?? 0;
+    const prevRevoked = state.me?.current_seat?.report_revoked?.report_id ?? null;
+    const prevResults = new Set((state.me?.report_results || []).map((r) => r.report_id));
+    const prevReleased = state.me?.seat_released?.session_id ?? null;
     await reloadMe().catch(() => null);
-    if (state.me && state.me.unread_notifications > prevUnread) {
+    const released = state.me?.seat_released;
+    const nowRevoked = state.me?.current_seat?.report_revoked?.report_id ?? null;
+    const newResult = (state.me?.report_results || []).find((r) => !prevResults.has(r.report_id));
+    if (released && released.session_id !== prevReleased) {
+      toast(`你在${released.library_name} ${released.seat_no} 號的座位已被館員釋出，違規次數 +1`, 'error', 8000);
+    } else if (nowRevoked && nowRevoked !== prevRevoked) {
+      toast('檢舉不成立：館員已確認你在座位上，座位保留給你、維持使用中，不記違規', 'success', 6000);
+    } else if (newResult) {
+      toast(`你的檢舉已處理：${newResult.library_name} ${newResult.seat_no} 號座位`
+        + (newResult.result === 'released' ? '已釋出，現在可以入座' : '的使用者已回座，檢舉不成立'), 'success', 6000);
+    } else if (state.me && state.me.unread_notifications > prevUnread) {
       toast('你有新的通知', 'warn');
     }
     try { await state.current?.refresh?.(); } catch (e) { /* 單次更新失敗不影響畫面 */ }

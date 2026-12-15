@@ -166,6 +166,15 @@ def test_full_flow_start_then_release(client, conn, users, staff, overdue_report
     # 資料庫：案件、座位紀錄同步更新
     r = conn.execute("SELECT * FROM report WHERE report_id = ?", (rid,)).fetchone()
     assert r["status"] == "upheld" and r["released_at"] and r["processing_started_at"] and r["created_at"]
+    assert conn.execute("SELECT COUNT(*) FROM violation WHERE session_id = ? AND revoked_at IS NULL",
+                        (sid,)).fetchone()[0] == 1                                  # 被檢舉者記違規一次
+    mine = next(x for x in client.get("/api/me/reports", headers=users["B"]).json()["items"] if x["report_id"] == rid)
+    assert mine["status"] == "upheld" and mine["reviewed_at"]                       # 檢舉人端：已處理
+    res_b = client.get("/api/me", headers=users["B"]).json()["report_results"]
+    assert any(x["report_id"] == rid and x["result"] == "released" for x in res_b)  # 檢舉人座位頁面即時顯示
+    clock.advance(hours=4)
+    assert all(x["report_id"] != rid for x in client.get("/api/me", headers=users["B"]).json()["report_results"])
+    clock.advance(hours=-4)
     assert r["created_at"] <= r["processing_started_at"] <= r["released_at"]
     ss = conn.execute("SELECT * FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
     assert ss["status"] == "ended" and ss["end_reason"] == "admin_release" and ss["ended_at"]
@@ -179,6 +188,9 @@ def test_full_flow_start_then_release(client, conn, users, staff, overdue_report
     assert client.post(f"/api/sessions/{sid}/leave", headers=users["A"]).json()["error"]["code"] == "SEAT_RELEASED"
     assert any(n["type"] == "admin_release"
                for n in client.get("/api/me/notifications", headers=users["A"]).json()["items"])
+    # 被檢舉者首頁：/api/me 帶有「座位已釋出」
+    rel = client.get("/api/me", headers=users["A"]).json()["seat_released"]
+    assert rel["session_id"] == sid and rel["seat_id"] == seat_id and rel["report_id"] == rid and rel["ended_at"]
 
     # 不能重複釋出；紀錄保留
     again = client.post(f"/api/staff/reports/{rid}/release", json={"confirm": True}, headers=staff)
@@ -196,11 +208,69 @@ def test_full_flow_start_then_release(client, conn, users, staff, overdue_report
     assert seat_state(client, users["B"], seat_id)["status"] == "occupied"
 
 
-def test_release_directly_from_pending_records_times(client, conn, staff, overdue_report):
+def test_release_directly_from_pending_records_times(client, conn, users, staff, free_seat, overdue_report):
     rid, _, _ = overdue_report
     assert client.post(f"/api/staff/reports/{rid}/release", json={"confirm": True}, headers=staff).status_code == 200
     r = conn.execute("SELECT processing_started_at, released_at FROM report WHERE report_id = ?", (rid,)).fetchone()
     assert r["processing_started_at"] == r["released_at"]
+    # 被檢舉者重新入座後，首頁不再顯示上一次的「座位已釋出」
+    assert client.get("/api/me", headers=users["A"]).json()["seat_released"]
+    assert client.post("/api/sessions", json={"qr_token": seat_qr(free_seat())}, headers=users["A"]).status_code == 201
+    assert client.get("/api/me", headers=users["A"]).json()["seat_released"] is None
+
+
+def test_start_then_revoke_when_owner_back(client, conn, users, staff, overdue_report):
+    """開始處理後，管理員到現場發現被檢舉者已回座：撤銷檢舉，座位改回使用中，不記違規。"""
+    rid, sid, seat_id = overdue_report
+    client.post(f"/api/staff/reports/{rid}/start", headers=staff)
+    case = client.get(f"/api/staff/reports/{rid}", headers=staff).json()["case"]
+    assert case["can_release"] is True and case["can_revoke"] is True
+    res = client.post(f"/api/staff/reports/{rid}/revoke", json={}, headers=staff)
+    assert res.status_code == 422 and res.json()["error"]["code"] == "CONFIRM_REQUIRED"
+    res = client.post(f"/api/staff/reports/{rid}/revoke", json={"confirm": True}, headers=staff)
+    assert res.status_code == 200, res.text
+    r = conn.execute("SELECT status, review_action FROM report WHERE report_id = ?", (rid,)).fetchone()
+    assert r["status"] == "revoked" and r["review_action"] == "revoke"
+    ss = conn.execute("SELECT status, away_since FROM seat_session WHERE session_id = ?", (sid,)).fetchone()
+    assert ss["status"] == "occupied" and ss["away_since"] is None
+    assert conn.execute("SELECT COUNT(*) FROM violation WHERE session_id = ?", (sid,)).fetchone()[0] == 0
+    # 管理端：顯示已處理・檢舉不成立
+    case = client.get(f"/api/staff/reports/{rid}", headers=staff).json()["case"]
+    assert case["case_status"] == "revoked" and case["case_status_label"] == "已處理・檢舉不成立"
+    assert case["reviewed_at"] and "不記違規" in case["ended_reason"]
+    assert not case["can_start"] and not case["can_release"] and not case["can_revoke"]
+    listed = client.get("/api/staff/reports?status=revoked", headers=staff).json()
+    assert listed["items"][0]["report_id"] == rid and listed["counts"]["revoked"] >= 1
+    assert all(x["case_status"] == "revoked" for x in listed["items"])
+    assert all(x["report_id"] != rid
+               for x in client.get("/api/staff/reports?status=ended", headers=staff).json()["items"])
+    assert seat_state(client, users["C"], seat_id)["status"] == "occupied"
+    assert any(n["type"] == "report_revoked"
+               for n in client.get("/api/me/notifications", headers=users["A"]).json()["items"])
+    # 被檢舉者的座位頁面：目前座位帶有 report_revoked（檢舉不成立）
+    cur = client.get("/api/me", headers=users["A"]).json()["current_seat"]
+    assert cur["status"] == "occupied" and cur["report_count"] == 0
+    assert cur["report_revoked"]["report_id"] == rid and cur["report_revoked"]["reviewed_at"]
+    # 被檢舉者端：被檢舉紀錄顯示檢舉不成立（不含檢舉人資訊），並收到「檢舉不成立」通知
+    recv = next(x for x in client.get("/api/me/reports", headers=users["A"]).json()["received"]
+                if x["report_id"] == rid)
+    assert recv["status"] == "revoked" and recv["reviewed_at"] and "reporter_id" not in recv
+    assert any(n["type"] == "report_revoked" and n["title"] == "檢舉不成立"
+               for n in client.get("/api/me/notifications", headers=users["A"]).json()["items"])
+    # 檢舉人端：檢舉紀錄顯示已處理（revoked），並收到通知
+    mine = next(x for x in client.get("/api/me/reports", headers=users["B"]).json()["items"] if x["report_id"] == rid)
+    assert mine["status"] == "revoked" and mine["reviewed_at"]
+    # 檢舉人的座位頁面：/api/me 帶有「檢舉已處理・不成立」
+    res_b = client.get("/api/me", headers=users["B"]).json()["report_results"]
+    assert any(x["report_id"] == rid and x["result"] == "not_established" and x["seat_id"] == seat_id for x in res_b)
+    assert any(n["type"] == "report_revoked" and "已處理" in n["title"]
+               for n in client.get("/api/me/notifications", headers=users["B"]).json()["items"])
+    # 已結束的案件不能再撤銷或釋出
+    assert client.post(f"/api/staff/reports/{rid}/revoke", json={"confirm": True}, headers=staff).status_code == 409
+    assert client.post(f"/api/staff/reports/{rid}/release", json={"confirm": True}, headers=staff).status_code == 409
+    # 原使用者可以正常繼續操作；再次暫離後不再顯示上一次的「檢舉不成立」
+    assert client.post(f"/api/sessions/{sid}/away", headers=users["A"]).status_code == 200
+    assert client.get("/api/me", headers=users["A"]).json()["current_seat"]["report_revoked"] is None
 
 
 def test_user_returns_before_staff_ends_case(client, users, staff, overdue_report):

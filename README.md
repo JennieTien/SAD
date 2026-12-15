@@ -85,7 +85,7 @@ SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USER=寄件帳號@g.nccu.edu.tw SMTP
   ```
   兩者任一未設定時，管理員端無法登入（回傳 `503 STAFF_LOGIN_NOT_CONFIGURED`）。同一 IP 連續輸入錯誤 5 次會鎖定 10 分鐘。
 - **與學生端分開**：管理員端使用獨立的 cookie 與 `scope = staff` 權杖，只能呼叫 `/api/staff/*`；學生或館員後台的權杖也不能呼叫管理員端 API。可以在同一個瀏覽器同時登入學生端與管理員端。
-- **案件狀態**：待處理（同學已檢舉）→ 處理中（按下「開始處理」，記錄開始時間）→ 已釋出（確認後記錄釋出時間）。管理員處理前使用者已回座或離座的案件顯示為「已結束」，不需處理也無法釋出。所有案件紀錄保留、不刪除。
+- **案件狀態**：待處理（同學已檢舉）→ 處理中（按下「開始處理」，記錄開始時間）→ 處理中有兩種結果：「已檢查並收走物品，釋出座位」→ 已釋出（記錄釋出時間，被檢舉者記違規一次）；「被檢舉者已回座，撤銷檢舉」→ 已處理・檢舉不成立（座位保留給被檢舉者、維持使用中，不記違規）。兩種結果在管理端與檢舉人的「檢舉紀錄」都顯示為已處理。管理員處理前使用者已回座或離座的案件顯示為「已結束」，不需處理也無法釋出。所有案件紀錄保留、不刪除。
 - **釋出座位**：二次確認後，在同一個資料庫交易內把檢舉改為已釋出、結束原使用者的座位紀錄（座位變回空位，原使用者之後的回座／離座會被拒絕）、記違規一次並通知雙方；學生端即時更新。與館員後台「確認檢舉」使用同一套邏輯。
 
 ---
@@ -97,7 +97,7 @@ cd backend
 python -m pytest -v
 ```
 
-目前結果：**230 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）、邊界值與安全性（`tests/test_extra_*.py`）、座位圖共用快取（`tests/test_seat_cache.py`）與其他規則。另有壓力測試 `tools/load_test.py` 與瀏覽器 XSS 檢查 `tools/xss_check.py`。詳見 [docs/TESTING.md](docs/TESTING.md)。
+目前結果：**231 項全部通過**，涵蓋座位驗收測試 T1～T10、討論室揪團 T1～T12、圖書館管理員端（`tests/test_staff.py`）、邊界值與安全性（`tests/test_extra_*.py`）、座位圖共用快取（`tests/test_seat_cache.py`）與其他規則。另有壓力測試 `tools/load_test.py` 與瀏覽器 XSS 檢查 `tools/xss_check.py`。詳見 [docs/TESTING.md](docs/TESTING.md)。
 
 ### 手機測試
 
@@ -121,6 +121,7 @@ python -m pytest -v
 3. **未超時不可檢舉**：登出改用 B，點 A 的座位 → 顯示「暫離超過 60 分鐘後才可以檢舉」，沒有檢舉按鈕。
 4. **檢舉**：B 點任一橘色「可檢舉」座位 → 按「檢舉超時暫離」→ 管理員端（`/staff/`）出現待處理案件。座位**不會**被立即釋出，其他同學也不能再重複檢舉。
 5. **管理員處理**：登入 `/staff/` → 案件詳細 →「開始處理」→「已檢查並收走物品，釋出座位」→ 座位釋出，被檢舉者違規次數 +1，B 收到「你的檢舉已處理」。
+6. **檢舉不成立**：另一件案件按「開始處理」→「被檢舉者已回座，撤銷檢舉」→ 座位維持使用中、不記違規。
 
 ### 討論室揪團展示（約 3 分鐘）
 
@@ -231,6 +232,7 @@ docs/
 | GET | `/api/staff/reports/:id` | 管理員端：案件詳細（座位、原使用狀態、處理時間、座位紀錄） |
 | POST | `/api/staff/reports/:id/start` | 管理員端：開始處理（待處理 → 處理中） |
 | POST | `/api/staff/reports/:id/release` | 管理員端：`{confirm: true}` 釋出座位（→ 已釋出；不可重複） |
+| POST | `/api/staff/reports/:id/revoke` | 管理員端：`{confirm: true}` 被檢舉者已回座，撤銷檢舉（座位改回使用中，不記違規） |
 | GET | `/api/discussion/bookings` | 館員：成團後的場地預約申請 |
 | POST | `/api/discussion/bookings/:id/review` | 館員：`{action: "confirm" \| "reject", external_ref, note}` |
 

@@ -7,6 +7,10 @@ import { get } from '../api.js';
 import { esc, STATUS, statusBadge, seatStatus, countdown, elapsed, fmtTime, openModal, crowdMeter, crowdLevel } from '../ui.js';
 import { goAway, returnSeat, leaveSeat, reportSeat } from '../actions.js';
 import { rememberWantedSeat } from './scan.js';
+import {
+  releasedBanner, bindReleasedBanner, revokedBanner, dismissRevoked,
+  reportResultBanners, bindReportResultBanners, reportResultText,
+} from '../components.js';
 
 export async function mount(el, { state, params, navigate }) {
   let libs = (await get('/libraries')).libraries;
@@ -135,10 +139,13 @@ export async function mount(el, { state, params, navigate }) {
       banner = `<div class="banner banner-${cur.report_count ? 'critical' : 'info'}">
         你目前在本館 <strong>${esc(cur.seat_no)} 號座位</strong>（${STATUS[seatStatus(cur)].label}${cur.report_count ? '・已被檢舉' : ''}）
         <button class="btn btn-sm btn-ghost" data-open-seat="${cur.seat_id}">查看我的座位</button></div>`;
+      banner += revokedBanner(cur);
     } else if (cur) {
       banner = `<div class="banner banner-info">你目前使用 <strong>${esc(cur.library_name)} ${esc(cur.seat_no)} 號座位</strong>（${STATUS[seatStatus(cur)].label}）。
         在本館入座會先詢問是否釋出原座位。<a class="btn btn-sm btn-ghost" href="#/libraries/${cur.library_id}">前往${esc(cur.library_name)}</a></div>`;
     }
+    if (!cur) banner += releasedBanner(me);     // 被檢舉者：座位已被館員釋出
+    banner += reportResultBanners(me, libId);   // 檢舉人：本館你檢舉過的座位已處理
     const secs = sections();
     const sec = curSection();
     const picking = isPicking();
@@ -228,6 +235,13 @@ export async function mount(el, { state, params, navigate }) {
 
     el.querySelectorAll('[data-seat]').forEach((b) => b.addEventListener('click', () => openSeat(Number(b.dataset.seat))));
     el.querySelectorAll('[data-open-seat]').forEach((b) => b.addEventListener('click', () => openSeat(Number(b.dataset.openSeat))));
+    bindReportResultBanners(el);
+    bindReleasedBanner(el);
+    el.querySelectorAll('[data-dismiss-revoked]').forEach((b) => b.addEventListener('click', () => {
+      const box = b.closest('[data-revoked]');
+      dismissRevoked(Number(box.dataset.revoked));
+      box.remove();
+    }));
     el.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
       filter = b.dataset.filter;
       // 網址同步篩選條件，重新整理或分享連結時保持一致
@@ -455,6 +469,9 @@ export async function mount(el, { state, params, navigate }) {
       else buttons.push(`<button class="btn btn-primary" data-act="return">返回座位</button>`);
       buttons.push(`<button class="btn btn-ghost-danger" data-act="leave">離座</button>`);
       if (seat.report_count) note = '你的座位已被同學檢舉，館員將前往處理。請儘快按「返回座位」，館員收走物品並確認後座位會被釋出並記違規一次。';
+      else if (me.current_seat?.seat_id === seat.seat_id && me.current_seat.report_revoked) {
+        note = '<strong class="text-good">檢舉不成立</strong>：館員已確認你在座位上，檢舉已撤銷，座位保留給你、維持使用中，不記違規。';
+      }
       else if (seat.status === 'away' && seat.is_overdue) note = '暫離已超過時間，其他同學現在可以檢舉你的座位。';
     } else if (seat.status === 'occupied') {
       note = '此座位有同學正在使用。';
@@ -473,7 +490,18 @@ export async function mount(el, { state, params, navigate }) {
         note = `使用者暫離中，暫離超過 ${rules.away_limit_minutes} 分鐘後才可以檢舉。`;
       }
     }
-    if (isAdmin && seat.status !== 'available') note += `<br><a href="#/admin/seats">前往館員後台管理此座位</a>`;
+    // 被檢舉者：這是你原本使用、已被館員釋出的座位
+    if (!me.current_seat && me.seat_released?.seat_id === seat.seat_id) {
+      note = '<strong class="text-critical">你的座位已被釋出</strong>：暫離超時並被檢舉，館員已收走物品並釋出此座位，違規次數 +1。物品請洽圖書館櫃台。'
+        + (note ? `<br>${note}` : '');
+    }
+    // 檢舉人：此座位上你最近的檢舉已處理（釋出後座位已是空位；不成立時座位仍由原使用者使用）
+    const handled = (me.report_results || []).find((r) => r.seat_id === seat.seat_id);
+    if (handled && (handled.result === 'released' ? seat.status === 'available' : seat.i_reported)) {
+      note = `<strong class="text-good">你的檢舉已處理${handled.result === 'released' ? '・座位已釋出' : '・檢舉不成立'}</strong>：${reportResultText(handled)}`
+        + (note ? `<br>${note}` : '');
+    }
+    if (isAdmin && seat.status !== 'available') note +=`<br><a href="#/admin/seats">前往館員後台管理此座位</a>`;
 
     modal.setBody(`<dl class="kv kv-modal">${rows.join('')}</dl>${note ? `<div class="note">${note}</div>` : ''}`);
     modal.setFooter(`<button type="button" class="btn btn-ghost" data-close>關閉</button>${buttons.join('')}`);
@@ -493,6 +521,8 @@ export async function mount(el, { state, params, navigate }) {
   }
 
   await load();
+  // 首頁「你的檢舉已處理・座位已釋出」的「前往入座」會帶 ?seat=座位編號：直接定位並打開該座位
+  if (q.get('seat')) searchSeat(q.get('seat'));
   return {
     refresh: load,
     destroy() { modal?.close(); },

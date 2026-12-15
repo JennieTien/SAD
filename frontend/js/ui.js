@@ -57,7 +57,7 @@ export const ACTION_LABELS = {
   sit: '入座', away: '暫離', return: '返回座位', leave: '主動離座', switch: '換座（釋出原座位）',
   auto_release: '系統自動釋出（舊制）', admin_release: '館員釋出座位', away_overdue: '暫離超時（可檢舉）',
   reported: '被檢舉，等待館員處理', flagged: '被檢舉達門檻（舊制）', report_filed: '提出檢舉',
-  admin_revoke_report: '館員撤銷檢舉', admin_confirm_report: '館員確認檢舉',
+  admin_revoke_report: '檢舉不成立，已撤銷', admin_confirm_report: '館員確認檢舉',
   admin_demo_fast_forward: '示範工具：時間快轉',
   admin_start_processing: '管理員開始處理檢舉', admin_staff_login: '管理員端登入',
 };
@@ -72,8 +72,8 @@ export const REPORT_STATUS = {
   pending: { label: '待館員處理', tone: 'serious' },
   escalated: { label: '待館員處理', tone: 'serious' },
   cleared: { label: '使用者已回座・解除', tone: 'good' },
-  upheld: { label: '館員確認・座位已釋出', tone: 'critical' },
-  revoked: { label: '館員已撤銷', tone: 'neutral' },
+  upheld: { label: '已處理・座位已釋出', tone: 'critical' },
+  revoked: { label: '已處理・檢舉不成立', tone: 'neutral' },
   closed: { label: '使用者已離座・結束', tone: 'neutral' },
 };
 export function reportBadge(status) {

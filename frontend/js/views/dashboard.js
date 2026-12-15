@@ -1,6 +1,7 @@
 import { get } from '../api.js';
 import { esc, todayLong, crowdMeter } from '../ui.js';
-import { mySeatCard, bindMySeatCard } from '../components.js';
+import { mySeatCard, bindMySeatCard, reportResultBanners, bindReportResultBanners, revokedBanner,
+  releasedBanner } from '../components.js';
 
 export async function mount(el, { state }) {
   document.title = '首頁｜政大圖書館座位共享系統';
@@ -23,11 +24,14 @@ export async function mount(el, { state }) {
         </div>
       </section>
 
+      ${releasedBanner(me)}
+      ${revokedBanner(me.current_seat)}
+      ${reportResultBanners(me)}
       ${recommendCard(best, me)}
 
       <div class="dash-grid">
         <div class="dash-side">
-          <div id="mySeat">${mySeatCard(me)}</div>
+          <div id="mySeat">${mySeatCard(me, { showNotices: false })}</div>
           <div class="card rules">
             <h2 class="card-title">使用規則</h2>
             <ol class="rule-list">
@@ -35,7 +39,7 @@ export async function mount(el, { state }) {
               <li><strong>暫離中</strong>：暫時離開請按「暫離」，${r.away_limit_minutes} 分鐘內座位保留給你。</li>
               <li><strong>可檢舉</strong>：暫離超過 ${r.away_limit_minutes} 分鐘，其他同學可以按「檢舉」（不能檢舉自己）。</li>
               <li><strong>館員處理</strong>：檢舉後系統通知館內工作人員到場收走物品，館員確認後才釋出座位，並記違規一次。</li>
-              <li><strong>及時回座</strong>：館員確認前返回座位，檢舉自動解除，不記違規。</li>
+              <li><strong>及時回座</strong>：館員確認前返回座位，檢舉自動解除，不記違規；館員到場時已回座，檢舉不成立。</li>
             </ol>
           </div>
         </div>
@@ -53,6 +57,7 @@ export async function mount(el, { state }) {
         </section>
       </div>`;
     bindMySeatCard(el, me);
+    bindReportResultBanners(el);   // bindMySeatCard 已綁定「座位已釋出」的「知道了」
   }
 
   await load();

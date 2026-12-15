@@ -3,7 +3,8 @@
 - 共用帳號：帳密只來自環境變數 STAFF_USERNAME / STAFF_PASSWORD，不需註冊、不建立個別管理員帳號。
 - 登入後發放 scope = 'staff' 的權杖（存在獨立 cookie），只能使用本檔的 API；
   學生端與館員後台的權杖也不能呼叫本檔的 API。
-- 功能只有：檢舉案件列表、案件詳細、開始處理、確認釋出座位。不提供駁回／不予釋出。
+- 功能只有：檢舉案件列表、案件詳細、開始處理，以及處理中的兩種結果：
+  確認釋出座位（已收走物品），或撤銷檢舉（被檢舉者已回座）。
 """
 import hmac
 import time
@@ -130,7 +131,8 @@ CASE_FILTER = {
     "pending": "r.status = 'pending' AND r.processing_started_at IS NULL",
     "processing": "r.status = 'pending' AND r.processing_started_at IS NOT NULL",
     "released": "r.status = 'upheld'",
-    "ended": "r.status IN ('cleared', 'closed', 'revoked')",
+    "revoked": "r.status = 'revoked'",
+    "ended": "r.status IN ('cleared', 'closed')",
 }
 
 
@@ -143,7 +145,10 @@ def describe_case(r, now) -> dict:
         "report_id": r["report_id"],
         "case_status": status,
         "case_status_label": services.CASE_STATUS[status],
-        "ended_reason": services.ENDED_REASON.get(r["status"]) if status == "ended" else None,
+        "ended_reason": services.ENDED_REASON.get(r["status"]) if status == "ended" else
+                        services.REVOKED_REASON if status == "revoked" else None,
+        "reviewed_at": r["reviewed_at"] if status in ("released", "revoked") else None,
+        "reviewed_by": r["reviewer_name"] if status in ("released", "revoked") else None,
         "created_at": r["created_at"],
         "processing_started_at": r["processing_started_at"],
         "processing_by": r["processing_by_name"],
@@ -160,11 +165,12 @@ def describe_case(r, now) -> dict:
                     "end_reason": r["end_reason"]},
         "can_start": status == "pending",
         "can_release": status in ("pending", "processing") and r["session_status"] == "away",
+        "can_revoke": status in ("pending", "processing") and r["session_status"] == "away",
     }
 
 
 @router.get("/reports")
-def staff_reports(status: str | None = Query(None, pattern="^(pending|processing|released|ended)$"),
+def staff_reports(status: str | None = Query(None, pattern="^(pending|processing|released|revoked|ended)$"),
                   library_id: int | None = None, limit: int = Query(300, ge=1, le=1000),
                   staff=Depends(require_staff), conn=Depends(get_db)):
     services.run_sweep(conn)
@@ -207,3 +213,10 @@ def staff_release(report_id: int, body: ReleaseIn, staff=Depends(require_staff),
     if not body.confirm:
         raise ApiError(422, "CONFIRM_REQUIRED", "請確認已完成現場檢查及物品處理後再釋出座位")
     return services.staff_release(conn, staff, report_id)
+
+
+@router.post("/reports/{report_id}/revoke")
+def staff_revoke(report_id: int, body: ReleaseIn, staff=Depends(require_staff), conn=Depends(get_db)):
+    if not body.confirm:
+        raise ApiError(422, "CONFIRM_REQUIRED", "請確認被檢舉者已回座後再撤銷檢舉")
+    return services.staff_revoke(conn, staff, report_id)

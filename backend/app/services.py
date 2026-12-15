@@ -349,6 +349,46 @@ def library_seats_json(conn, library_id, viewer, rules: dict) -> bytes | None:
             + b',"seats":[' + b",".join(parts) + b'],"rules":' + _dumps(rules) + b"}")
 
 
+REPORT_RESULT_HOURS = 3    # 檢舉人座位頁面顯示「檢舉已處理」的期間
+
+
+def my_recent_report_results(conn, user, now=None) -> list[dict]:
+    """檢舉人最近被處理（釋出座位／檢舉不成立）的檢舉，供座位頁面即時顯示「檢舉已處理」。"""
+    now = now or clock.now()
+    since = clock.iso(now - timedelta(hours=REPORT_RESULT_HOURS))
+    rows = conn.execute(
+        """
+        SELECT r.report_id, r.status, r.reviewed_at, s.seat_id, s.seat_no, l.library_id, l.name AS library_name
+        FROM report r
+        JOIN seat_session ss ON ss.session_id = r.session_id
+        JOIN seat s ON s.seat_id = ss.seat_id
+        JOIN library l ON l.library_id = s.library_id
+        WHERE r.reporter_id = ? AND r.status IN ('upheld', 'revoked') AND r.reviewed_at >= ?
+        ORDER BY r.reviewed_at DESC, r.report_id DESC LIMIT 10
+        """,
+        (user["user_id"], since)).fetchall()
+    return [dict(r, result="released" if r["status"] == "upheld" else "not_established") for r in rows]
+
+
+def my_recent_seat_release(conn, user, now=None) -> dict | None:
+    """被檢舉者：最近一次因檢舉成立被館員釋出的座位（之後尚未再入座），供首頁即時顯示「座位已釋出」。"""
+    now = now or clock.now()
+    since = clock.iso(now - timedelta(hours=REPORT_RESULT_HOURS))
+    row = conn.execute(
+        """
+        SELECT ss.session_id, ss.ended_at, r.report_id, s.seat_id, s.seat_no, l.library_id, l.name AS library_name
+        FROM seat_session ss
+        JOIN report r ON r.session_id = ss.session_id AND r.status = 'upheld'
+        JOIN seat s ON s.seat_id = ss.seat_id
+        JOIN library l ON l.library_id = s.library_id
+        WHERE ss.user_id = ? AND ss.status = 'ended' AND ss.end_reason = 'admin_release' AND ss.ended_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM seat_session s2 WHERE s2.user_id = ss.user_id AND s2.session_id > ss.session_id)
+        ORDER BY ss.session_id DESC, r.report_id DESC LIMIT 1
+        """,
+        (user["user_id"], since)).fetchone()
+    return dict(row) if row else None
+
+
 def my_current_seat(conn, user) -> dict | None:
     s = get_active_session_for_user(conn, user["user_id"])
     if not s:
@@ -357,6 +397,17 @@ def my_current_seat(conn, user) -> dict | None:
                             report_count=active_report_count(conn, s["session_id"]))
     info.update(seat_id=s["seat_id"], seat_no=s["seat_no"], library_id=s["library_id"],
                 library_name=s["library_name"])
+    # 最近一次暫離的檢舉被判定不成立（撤銷）：座位頁面顯示「檢舉不成立」，直到下一次暫離為止
+    # 以紀錄順序判斷（避免同一秒內的時間比較誤差）：最後一筆「暫離／撤銷檢舉」紀錄是撤銷才顯示
+    last = conn.execute(
+        "SELECT action FROM activity_log WHERE session_id = ? AND action IN ('away', 'admin_revoke_report') "
+        "ORDER BY log_id DESC LIMIT 1", (s["session_id"],)).fetchone()
+    revoked = None
+    if last and last["action"] == "admin_revoke_report" and info["report_count"] == 0:
+        revoked = conn.execute(
+            "SELECT report_id, reviewed_at FROM report WHERE session_id = ? AND status = 'revoked' "
+            "ORDER BY reviewed_at DESC, report_id DESC LIMIT 1", (s["session_id"],)).fetchone()
+    info["report_revoked"] = dict(revoked) if revoked else None
     return info
 
 
@@ -585,6 +636,8 @@ def _confirm_and_release(conn, actor, r, s, note, now):
     """
     if r["status"] == "upheld":
         raise ApiError(409, "ALREADY_RELEASED", "此案件已釋出座位，不可重複釋出")
+    if r["status"] == "revoked":
+        raise ApiError(409, "ALREADY_REVOKED", "此檢舉已撤銷（被檢舉者已回座），無法釋出座位")
     if r["status"] != "pending" or s["status"] != "away":
         raise ApiError(409, "REPORT_NOT_PENDING", "使用者已回座或離座，此檢舉已結束，無法釋出座位")
     n = clock.iso(now)
@@ -644,8 +697,8 @@ def admin_review(conn, admin, report_id, action, note=None) -> dict:
             "review_note = ? WHERE report_id = ?", (admin["user_id"], clock.iso(now), note, report_id))
         detail = f"撤銷檢舉 #{report_id}" + (f"：{note}" if note else "")
         if s["status"] == "away":
-            notify(conn, s["user_id"], "report_revoked", "誤檢舉已撤銷",
-                   f"館員已撤銷你在{seat_label(s)}的誤檢舉，座位不會被釋出，也不會記違規。", at=now)
+            notify(conn, s["user_id"], "report_revoked", "檢舉不成立",
+                   f"館員已撤銷你在{seat_label(s)}的誤檢舉，檢舉不成立，座位會保留給你，不會被釋出，也不會記違規。", at=now)
         elif was_upheld:
             v = conn.execute("SELECT * FROM violation WHERE session_id = ? AND revoked_at IS NULL",
                              (s["session_id"],)).fetchone()
@@ -670,18 +723,21 @@ CASE_STATUS = {
     "pending": "待處理",
     "processing": "處理中",
     "released": "已釋出",
-    "ended": "已結束",       # 館員處理前使用者已回座／離座，或在館員後台被撤銷：不需要再處理
+    "revoked": "已處理・檢舉不成立",   # 管理員確認被檢舉者已回座（或館員後台撤銷誤檢舉）：不釋出、不記違規
+    "ended": "已結束",       # 館員處理前使用者已回座／離座：不需要再處理
 }
 ENDED_REASON = {
     "cleared": "使用者在館員處理前已回座，檢舉自動解除",
     "closed": "使用者在館員處理前已離座，座位已空出",
-    "revoked": "已在館員後台撤銷",
 }
+REVOKED_REASON = "管理員已處理：被檢舉者已回座，檢舉不成立，座位保留給原使用者、維持使用中，不記違規"
 
 
 def case_status(report_row) -> str:
     if report_row["status"] == "upheld":
         return "released"
+    if report_row["status"] == "revoked":
+        return "revoked"
     if report_row["status"] == "pending":
         return "processing" if report_row["processing_started_at"] else "pending"
     return "ended"
@@ -698,6 +754,8 @@ def staff_start_processing(conn, staff, report_id) -> dict:
         status = case_status(r)
         if status == "released":
             raise ApiError(409, "ALREADY_RELEASED", "此案件已釋出座位")
+        if status == "revoked":
+            raise ApiError(409, "ALREADY_REVOKED", "此檢舉已撤銷，不需要處理")
         if status == "ended":
             raise ApiError(409, "REPORT_NOT_PENDING", "使用者已回座或離座，此案件已結束，不需要處理")
         if status == "processing":
@@ -727,3 +785,41 @@ def staff_release(conn, staff, report_id) -> dict:
         _confirm_and_release(conn, staff, r, s, None, now)
     return {"report_id": report_id, "case_status": "released", "released_at": clock.iso(now),
             "seat_id": s["seat_id"], "seat_status": "available"}
+
+
+def staff_revoke(conn, staff, report_id) -> dict:
+    """管理員到現場發現被檢舉者已回座：撤銷檢舉，座位維持原使用者使用（改回使用中），不記違規。"""
+    now = clock.now()
+    n = clock.iso(now)
+    with transaction(conn):
+        sweep(conn, now)
+        r = conn.execute("SELECT * FROM report WHERE report_id = ?", (report_id,)).fetchone()
+        if not r:
+            raise ApiError(404, "REPORT_NOT_FOUND", "找不到此檢舉案件")
+        status = case_status(r)
+        if status == "released":
+            raise ApiError(409, "ALREADY_RELEASED", "此案件已釋出座位，無法撤銷")
+        if status == "revoked":
+            raise ApiError(409, "ALREADY_REVOKED", "此檢舉已撤銷")
+        if status == "ended":
+            raise ApiError(409, "REPORT_NOT_PENDING", "此案件已結束，不需要處理")
+        s = get_session(conn, r["session_id"])
+        if s["status"] != "away":
+            raise ApiError(409, "REPORT_NOT_PENDING", "使用者已不在暫離狀態，此檢舉已結束")
+        # 同一次暫離的所有待處理檢舉一併撤銷（被檢舉者已回座）
+        conn.execute(
+            "UPDATE report SET status = 'revoked', reviewed_by = ?, reviewed_at = ?, review_action = 'revoke', "
+            "processing_started_at = COALESCE(processing_started_at, ?), "
+            "processing_by = COALESCE(processing_by, ?) WHERE session_id = ? AND status = 'pending'",
+            (staff["user_id"], n, n, staff["user_id"], s["session_id"]))
+        conn.execute(
+            "UPDATE seat_session SET status = 'occupied', away_since = NULL, overdue_notified = 0 "
+            "WHERE session_id = ?", (s["session_id"],))
+        detail = f"撤銷檢舉 #{report_id}：管理員到現場確認被檢舉者已回座，座位改回使用中（不記違規）"
+        log_action(conn, "admin_revoke_report", user_id=s["user_id"], actor_id=staff["user_id"],
+                   session_id=s["session_id"], seat_id=s["seat_id"], detail=detail, at=now)
+        notify(conn, s["user_id"], "report_revoked", "檢舉不成立",
+               f"管理員確認你已回到{seat_label(s)}，檢舉不成立，座位會保留給你、維持使用中，不會記違規。", at=now)
+        notify(conn, r["reporter_id"], "report_revoked", "你的檢舉已處理",
+               f"管理員到現場確認{seat_label(s)}的使用者已回座，此次檢舉已撤銷。", at=now)
+    return {"report_id": report_id, "case_status": "ended", "seat_id": s["seat_id"], "session_status": "occupied"}

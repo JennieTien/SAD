@@ -113,15 +113,42 @@ export async function mount(el, { state, params, reloadMe }) {
   }
 
   async function reportsTab() {
-    const { items } = await get('/me/reports');
-    return `
+    const { items, received = [] } = await get('/me/reports');
+    // 被檢舉者看到的狀態（與檢舉人視角不同的說明文字）
+    const RECEIVED = {
+      pending: ['待館員處理', 'serious', '請儘快返回座位，館員確認後可能釋出座位並記違規一次'],
+      upheld: ['檢舉成立・座位已釋出', 'critical', '館員已收走物品並釋出座位，記違規一次；物品請洽圖書館櫃台'],
+      revoked: ['檢舉不成立', 'good', '館員確認你已回座，座位保留給你、維持使用中，不記違規'],
+      cleared: ['已回座・檢舉解除', 'good', '你在館員處理前已回座，不記違規'],
+      closed: ['已離座・結束', 'neutral', '你在館員處理前已離座，不記違規'],
+    };
+    const receivedCard = received.length ? `
+      <div class="card">
+        <h2 class="card-title">被檢舉紀錄</h2>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>處理結果</th></tr></thead>
+          <tbody>${received.map((r) => {
+            const [label, tone, desc] = RECEIVED[r.status] || [r.status, 'neutral', ''];
+            return `<tr>
+              <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.library_name)}</td><td>${esc(r.seat_no)} 號</td>
+              <td><span class="pill tone-${tone}">${esc(label)}</span>
+                ${desc ? `<div class="small muted">${esc(desc)}</div>` : ''}
+                ${r.reviewed_at && (r.status === 'upheld' || r.status === 'revoked') ? `<div class="small muted">處理時間：${fmtDateTime(r.reviewed_at)}</div>` : ''}</td>
+            </tr>`;
+          }).join('')}</tbody></table></div>
+      </div>` : '';
+    return receivedCard + `
       <div class="card">
         <h2 class="card-title">我的檢舉紀錄</h2>
         ${items.length ? `<div class="table-wrap"><table class="table">
           <thead><tr><th>檢舉時間</th><th>圖書館</th><th>座位</th><th>狀態</th></tr></thead>
           <tbody>${items.map((r) => `<tr>
             <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.library_name)}</td><td>${esc(r.seat_no)} 號</td>
-            <td>${reportBadge(r.status)}${r.review_note ? `<div class="small muted">館員備註：${esc(r.review_note)}</div>` : ''}</td>
+            <td>${reportBadge(r.status)}
+              ${r.status === 'upheld' ? '<div class="small muted">館員已收走物品並釋出座位，被檢舉者記違規一次</div>' : ''}
+              ${r.status === 'revoked' ? '<div class="small muted">被檢舉者已回座，座位保留給原使用者、維持使用中，不記違規</div>' : ''}
+              ${r.reviewed_at && (r.status === 'upheld' || r.status === 'revoked') ? `<div class="small muted">處理時間：${fmtDateTime(r.reviewed_at)}</div>` : ''}
+              ${r.review_note ? `<div class="small muted">館員備註：${esc(r.review_note)}</div>` : ''}</td>
           </tr>`).join('')}</tbody></table></div>` : emptyState('你還沒有提出任何檢舉')}
       </div>`;
   }

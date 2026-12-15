@@ -30,6 +30,8 @@ def me(user=Depends(get_current_user), conn=Depends(get_db)):
             "created_at": fresh["created_at"],
         },
         "current_seat": services.my_current_seat(conn, fresh),
+        "report_results": services.my_recent_report_results(conn, fresh),
+        "seat_released": services.my_recent_seat_release(conn, fresh),
         "unread_notifications": unread,
         "rules": {"away_limit_minutes": config.AWAY_LIMIT_MINUTES,
                   "demo_mode": config.DEMO_MODE},
@@ -65,7 +67,7 @@ def my_reports(user=Depends(get_current_user), conn=Depends(get_db)):
     rows = conn.execute(
         """
         SELECT r.report_id, r.session_id, r.created_at, r.status,
-               r.review_action, r.review_note,
+               r.review_action, r.review_note, r.reviewed_at,
                s.seat_no, l.name AS library_name, l.library_id, ss.status AS session_status,
                (SELECT COUNT(*) FROM report r2 WHERE r2.session_id = r.session_id) AS total_reports
         FROM report r
@@ -77,7 +79,21 @@ def my_reports(user=Depends(get_current_user), conn=Depends(get_db)):
         """,
         (user["user_id"],),
     ).fetchall()
-    return {"items": [dict(r) for r in rows]}
+    # 被檢舉紀錄：只回傳處理結果，不透露檢舉人身分與補充說明
+    received = conn.execute(
+        """
+        SELECT r.report_id, r.session_id, r.created_at, r.status, r.reviewed_at,
+               s.seat_no, l.name AS library_name, l.library_id
+        FROM report r
+        JOIN seat_session ss ON ss.session_id = r.session_id
+        JOIN seat s ON s.seat_id = ss.seat_id
+        JOIN library l ON l.library_id = s.library_id
+        WHERE ss.user_id = ?
+        ORDER BY r.created_at DESC, r.report_id DESC
+        """,
+        (user["user_id"],),
+    ).fetchall()
+    return {"items": [dict(r) for r in rows], "received": [dict(r) for r in received]}
 
 
 @router.get("/violations")
